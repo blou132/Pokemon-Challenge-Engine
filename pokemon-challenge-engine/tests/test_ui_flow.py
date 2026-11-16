@@ -68,7 +68,7 @@ def test_custom_preset_and_normal_generate_from_ui(window):
 
     choose(page.mode_combo, "normal")
     assert page.challenge is None
-    assert not page.rules_table.isEnabled()
+    assert not page.rule_choices.isEnabled()
     assert not page.wheel_button.isEnabled()
     page.generate_button.click()
     assert page.challenge.mode == "normal"
@@ -202,17 +202,16 @@ def test_impossible_rule_combination_shows_error(window):
     assert "interdite" in page.feedback.text()
 
 
-def test_save_reload_and_copy_through_connected_pages(window):
+def test_save_reload_edit_and_duplicate_through_connected_pages(window):
     page = generate_classic(window)
     expected = page.challenge.to_dict()
     page.name_edit.setText("Noir · Run test")
     page.save_button.click()
-    assert "sauvegardé" in page.feedback.text()
+    assert "enregistré et relu" in page.feedback.text()
     assert window.profile_page.list_widget.count() == 1
-    assert "1 modèle(s)" in window.home_page.model_count.text()
+    assert "1" in window.home_page.model_count.text()
 
-    window.runs_button.click()
-    window.runs_page.models_button.click()
+    window.nav_buttons[3].click()
     profiles_page = window.profile_page
     selected = profiles_page.selected_profile
     assert selected is not None
@@ -221,9 +220,12 @@ def test_save_reload_and_copy_through_connected_pages(window):
     profiles_page.open_button.click()
     assert window.pages.currentIndex() == 1
     assert page.challenge.to_dict() == expected
-    assert page.name_edit.text() == "Noir · Run test · copie"
+    assert page.name_edit.text() == "Noir · Run test"
     assert page.seed_edit.text() == "482193"
     page.save_button.click()
+    assert len(window.profiles.list_profiles()) == 1
+    window.navigate(3)
+    profiles_page.duplicate_button.click()
     profiles = window.profiles.list_profiles()
     assert len(profiles) == 2
     assert len({profile.id for profile in profiles}) == 2
@@ -375,16 +377,16 @@ def test_regeneration_after_seed_change_and_reload_preserve_monotype(window):
     assert page.challenge.monotype == expected.monotype
 
 
-def test_invalid_launch_paths_show_error_without_starting_process(window, monkeypatch):
+def test_saved_challenge_opens_creation_without_starting_process(window, monkeypatch):
     page = generate_classic(window)
-    warnings = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: warnings.append(args[2]))
+    page.name_edit.setText("Défi à préparer")
 
     def unexpected_launch(*args, **kwargs):
         pytest.fail("Un chemin invalide ne doit lancer aucun processus.")
 
-    monkeypatch.setattr("app.services.launcher_service.LauncherService.launch", unexpected_launch)
+    monkeypatch.setattr("app.services.melonds_runtime.MelonDSLauncher.launch", unexpected_launch)
     page.launch_button.click()
-    assert warnings
-    assert "Paramètres" in warnings[-1]
+    assert window.pages.currentWidget() is window.new_run_page
+    assert window.new_run_page.selection()["profile_id"] == window.profiles.list_profiles()[0].id
+    assert window.runs.list_runs() == []
 

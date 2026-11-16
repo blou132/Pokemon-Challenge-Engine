@@ -27,6 +27,10 @@ class MelonDSRunService:
     def directory(self, run):
         return local_path(self.manager._directory(run.run_id) / "play-melonds")
 
+    def update_component(self, run, executable):
+        from app.services.melonds_component_update import update_component
+        return update_component(self, run, executable)
+
     def paths(self, run, executable_name="melonDS.exe"):
         root = self.directory(run)
         stem = f"{run.game_id}-{run.run_id}"
@@ -67,11 +71,15 @@ class MelonDSRunService:
         library_hash = None if migrate else verify_library_source(run, source_rom)
         found = RunIsolationService._identity(source_rom, run)
         existing = RunIsolationService(self.manager)
+        historical_owned = existing.is_isolated(run)
         if migrate:
             if original.get("emulator_kind", "desmume") != "desmume":
                 raise ValueError("Cette partie utilise déjà melonDS.")
-            existing.validate(run)
-            if self.running_probe(Path(original["emulator_path"])) is not False:
+            if historical_owned:
+                existing.validate(run)
+            elif configured is not None:
+                raise ValueError("La provenance de cette ancienne ROM transformée est absente ; migration refusée.")
+            if original.get("emulator_path") and self.running_probe(Path(original["emulator_path"])) is not False:
                 raise ValueError("Fermez DeSmuME avant de copier la progression.")
         elif any((run.started_at, run.last_played_at, run.sessions, run.current_party, run.known_pokemon,
                   run.captures, run.deaths, run.total_play_seconds)):
@@ -130,7 +138,7 @@ class MelonDSRunService:
                     _copy(save, backup)
                     converted = convert_gen5_battery(backup, staging / "saves" / expected["save_path"].name)
                     imports.append({"source": str(save), "target": str(expected["save_path"].relative_to(root)), **converted})
-                elif migrate and not existing.save_may_be_missing(run):
+                elif migrate and (not historical_owned or not existing.save_may_be_missing(run)):
                     raise ValueError("La sauvegarde attendue a disparu ; migration refusée.")
                 elif not migrate:
                     raise ValueError("La sauvegarde choisie est introuvable.")

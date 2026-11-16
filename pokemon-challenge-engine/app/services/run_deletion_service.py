@@ -95,10 +95,16 @@ class RunDeletionService:
             raise ValueError("Arrêtez la session et le suivi de cette partie avant de la supprimer.")
         executable = (run.launch_profile or {}).get("emulator_path")
         if executable and self.running_probe(executable) is not False:
-            raise ValueError("Fermez DeSmuME avant de supprimer cette partie, même si PCE ne suit plus sa session.")
+            raise ValueError("Fermez l’émulateur avant de supprimer cette partie, même si PCE ne suit plus sa session.")
         retained = local_path(directory / "play/emulator/DeSmuME.exe")
         if retained.is_file() and str(retained) != executable and self.running_probe(retained) is not False:
             raise ValueError("Fermez aussi l'ancien DeSmuME conservé avant de supprimer cette partie.")
+        history = local_path(directory / "play-melonds/component-history")
+        if history.is_dir():
+            for folder in history.iterdir():
+                retained = local_path(local_path(folder) / "emulator/melonDS.exe")
+                if retained.is_file() and self.running_probe(retained) is not False:
+                    raise ValueError("Fermez aussi l'ancien composant melonDS conservé avant de supprimer cette partie.")
 
         # Old metadata can still reference another run's copy. Refuse to destroy
         # such shared data rather than infer ownership from a filename alone.

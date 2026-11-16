@@ -129,8 +129,11 @@ def test_new_preview_does_not_silently_replace_an_existing_profile(window):
     page.save_button.click()
     saved_id = window.profile_page.selected_profile.id
     original = window.profiles.load(saved_id).challenge.to_dict()
+    saved = QSignalSpy(page.saved)
     classic(page)
-    assert "non enregistré" in page.feedback.text().casefold()
+    assert "Résumé prêt" in page.feedback.text()
+    assert "Enregistrez" in page.feedback.text()
+    assert saved.count() == 0
     assert window.profiles.load(saved_id).challenge.to_dict() == original
     assert len(window.profiles.list_profiles()) == 1
 

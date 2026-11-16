@@ -128,15 +128,35 @@ def test_game_mode_uses_frozen_cap_and_shiny_observations(page, tmp_path, catalo
     assert "★ Shiny" == page.team_slots[0].shiny_label.text()
     assert "Normal · non shiny" == page.team_slots[1].shiny_label.text()
     assert "Niveau 21 / plafond 20" in page.rule_observation_label.text()
+    assert page.rule_observation_label.isHidden()
+    page.rule_details_button.click()
     assert not page.rule_observation_label.isHidden()
     assert page.rule_observation_label.textFormat() == Qt.TextFormat.PlainText
-    # Editing or selecting a reusable profile cannot replace this run's snapshot.
+    # Editing a reusable snapshot cannot replace this run's frozen rules.
     changed = deepcopy(run.rules_snapshot)
     changed["settings"]["rule_parameters"]["level_cap"]["max_level"] = 90
-    from app.models.challenge import Challenge
-    page.set_profile(Profile("other", "Autre modèle", Challenge.from_dict(changed)))
+    assert not hasattr(page, "profile_combo")
+    assert not hasattr(page, "set_profile")
     assert page.stat_labels["level_cap"].text() == "20"
     assert "plafond 90" not in page.rule_observation_label.text()
+
+
+def test_rule_details_survive_refresh_but_collapse_for_a_different_adventure(page, tmp_path, catalog):
+    _, run = persisted_run(tmp_path, catalog, rules=("monotype",), party=[pokemon()])
+    page.set_persistent_run(run)
+    assert page.rule_observation_label.isHidden()
+    assert "Feu" in page.monotype_label.text()
+    assert "42" in page.seed_summary_label.text()
+    page.rule_details_button.click()
+    assert not page.rule_observation_label.isHidden()
+    page.set_persistent_run(deepcopy(run))
+    assert page.rule_details_button.isChecked()
+    assert not page.rule_observation_label.isHidden()
+    _, other = persisted_run(tmp_path, catalog, rules=("level_cap",), name="Autre aventure")
+    page.set_persistent_run(other)
+    assert not page.rule_details_button.isChecked()
+    assert page.rule_observation_label.isHidden()
+    assert page.monotype_label.isHidden()
 
 
 def test_disconnected_mode_labels_persisted_evidence_as_offline(page, tmp_path, catalog):
@@ -144,7 +164,7 @@ def test_disconnected_mode_labels_persisted_evidence_as_offline(page, tmp_path, 
     page.set_persistent_run(run)
     page.set_bridge_state(BridgeState(status="disconnected", game_id="white"))
     assert "hors ligne" in page.team_note.text()
-    assert "déconnecté" in page.connection_badge.text()
+    assert "prêt" in page.connection_badge.text()
     assert "dernières observations enregistrées" in page.rule_observation_label.text()
     assert "Normal · non shiny" in page.team_slots[0].shiny_label.text()
     assert "Niveau 21 / plafond 20" in page.rule_observation_label.text()
@@ -175,7 +195,7 @@ def test_detaching_persistent_run_clears_challenge_evidence_from_diagnostic(page
     page.set_persistent_run(run)
     page.set_persistent_run(None)
     assert page.rule_observation_label.isHidden()
-    assert page.mode_label.text() == "Diagnostic uniquement"
+    assert page.mode_label.text() == "Aucune partie sélectionnée"
     assert page.stat_labels["level_cap"].text() == "Non disponible"
     assert "Normal · non shiny" not in page.team_slots[0].shiny_label.text()
 

@@ -6,6 +6,7 @@ import pytest
 
 from app.core.catalog import Catalog
 from app.core.rule_engine import RuleEngine
+from synthetic_runs import component
 
 
 @pytest.fixture(scope="session")

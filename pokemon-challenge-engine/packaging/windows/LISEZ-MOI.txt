@@ -3,7 +3,11 @@ V0.5.0 · en validation
 
 1. Extraire toute l'archive dans un dossier local.
 2. Double-cliquer sur Pokemon-Challenge-Engine.exe.
-3. Ouvrir Paramètres > Bibliothèque de jeux puis créer une aventure dans Mes parties.
+3. Choisir un jeu sur Accueil, sa configuration et le nom de la partie.
+4. Créer la partie puis cliquer sur Jouer dans Mes parties.
+Les configurations réutilisables se préparent dans Challenges. La création
+ordinaire commence une nouvelle sauvegarde ; l'import est une action séparée
+dans Paramètres > Données et sauvegardes.
 
 BIBLIOTHEQUE PERMANENTE
 Les ROM personnelles sont importées une fois dans :
@@ -34,7 +38,7 @@ DONNEES
 Par défaut : %LOCALAPPDATA%\Pokemon-Challenge-Engine
 Parties, copies ROM dédiées, sauvegardes, states, backups, profils, préférences
 et journaux sont indépendants du dossier de l'EXE et conservés aux mises à jour.
-Le chemin exact figure dans Paramètres > Données et anciennes parties.
+Le chemin exact figure dans Paramètres > Données et sauvegardes.
 Pour importer une installation Python existante : fermer l'ancien PCE et les
 émulateurs, puis utiliser Importer une ancienne installation dans Paramètres.
 Choisir le dossier contenant runs et profiles. Aucun écrasement de partie n'est
@@ -61,7 +65,7 @@ Le composant Randomizer fourni est détecté automatiquement sans configuration.
 S'il est absent de votre archive, le Randomizer nécessite ZX 4.6.1 officiel et un JDK 11+ avec compilateur.
 Télécharger ZX depuis https://github.com/Ajarmar/universal-pokemon-randomizer-zx/releases/tag/v4.6.1
 et un JDK depuis https://adoptium.net/temurin/releases/ ; extraire dans un dossier
-local, puis choisir java.exe et PokeRandoZX.jar dans les options Randomizer.
+local, puis choisir java.exe et PokeRandoZX.jar dans Paramètres > Avancés.
 PCE vérifie le JDK et le SHA256 attendu du JAR avant transformation. La présence
 du composant randomizer est indiquée dans distribution-manifest.json. La licence ZX est dans
 application-source/tools/randomizer/COPYING et ses instructions dans README.md.
@@ -90,14 +94,16 @@ Un essai sur ce poste de développement avec environnement isolé ne constitue
 pas un essai sur une installation Windows vierge.
 
 NOUVELLES COMMANDES ET SUIVI
-Depuis le Mode Jeu d'une partie melonDS, ouvrir Paramètres > Commandes melonDS.
+Jouer ouvre les deux écrans DS dans PCE. Le panneau gauche regroupe les commandes,
+et les boutons Modifier et Personnaliser l'interface ouvrent les réglages.
 La vitesse (x1, x2, x4, MAX), la disposition et les slots sont confirmés par
 l'émulateur. Clavier/manette et graphismes ouvrent ses dialogues natifs depuis PCE.
-Ces commandes nécessitent le composant pce.2 de cette livraison ; une ancienne
-partie qui conserve pce.1 garde ses commandes natives et sa sauvegarde.
+Ces commandes nécessitent le composant pce.2 de cette livraison. La reprise met
+à jour une ancienne copie vérifiée du moteur et archive le composant précédent,
+en conservant la ROM, la sauvegarde, les états et les backups.
 Ne pas remplacer manuellement les fichiers d'une ancienne aventure.
 
-Dans Détails > Règles ou Actions manuelles du Mode Jeu, déclarer les rencontres,
+Dans Détails > Règles ou Actions manuelles de l'espace de jeu, déclarer les rencontres,
 captures, fuites, objets, soins ou actions interdites. Une correction conserve
 l'historique. Une capture déclarée comme résultat de rencontre compte déjà :
 ne pas l'ajouter une seconde fois dans le formulaire Capture.

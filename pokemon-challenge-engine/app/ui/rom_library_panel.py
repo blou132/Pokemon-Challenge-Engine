@@ -1,15 +1,17 @@
 """Bibliothèque privée : inventaire et opérations disque hors du thread Qt."""
 
 from collections.abc import Iterable, Mapping
+from datetime import datetime, timezone
 from pathlib import Path
 
-from PySide6.QtCore import QThread, Signal, Slot
+from PySide6.QtCore import QThread, Signal, Slot, Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
 
 from app.models.game import Game
+from app.ui.widgets.responsive_grid import ResponsiveGrid
 
 
 DS_GAMES = (
@@ -43,7 +45,8 @@ class _LibraryTask(QThread):
             if self.operation in {"verify", "import"}:
                 result["verified"] = {
                     item.entry.game_id: {"sha256": item.entry.sha256,
-                                         "valid": item.valid, "error": item.error}
+                                         "valid": item.valid, "error": item.error,
+                                         "verified_at": datetime.now(timezone.utc).isoformat()}
                     for item in self.service.verify()
                 }
         except Exception as exc:
@@ -110,15 +113,25 @@ class RomLibraryPanel(QFrame):
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
         self.rows: dict[str, dict[str, QLabel]] = {}
+        self.details = {}
+        self.detail_buttons = {}
+        self.generation_grids = {}
+        for generation in (4, 5):
+            heading = QLabel("Génération IV" if generation == 4 else "Génération V")
+            heading.setObjectName("sectionTitle")
+            layout.addWidget(heading)
+            grid = ResponsiveGrid(card_width=245)
+            self.generation_grids[generation] = grid
+            layout.addWidget(grid)
         for game_id, name, generation in DS_GAMES:
             game = self._games.get(game_id)
             row = QFrame()
-            row.setObjectName("libraryGame")
+            row.setObjectName("card")
             row_layout = QVBoxLayout(row)
-            row_layout.setContentsMargins(0, 8, 0, 8)
-            row_layout.setSpacing(4)
+            row_layout.setContentsMargins(14, 12, 14, 12)
+            row_layout.setSpacing(8)
             labels = {}
-            for field in ("name", "source", "integrity", "emulator", "modes", "runs"):
+            for field in ("name", "source", "integrity", "modes"):
                 label = QLabel()
                 label.setWordWrap(True)
                 label.setObjectName(f"library_{game_id}_{field}")
@@ -126,9 +139,29 @@ class RomLibraryPanel(QFrame):
                 row_layout.addWidget(label)
             labels["name"].setText(f"{game.name if game else name} · Génération {generation}")
             labels["name"].setStyleSheet("font-weight: 600;")
-            labels["modes"].setText(self._compatible_modes(game))
+            labels["modes"].setText("Parties classiques" if generation == 4 else "Classique · Challenges")
+            details_button = QPushButton("Détails du jeu")
+            details_button.setCheckable(True)
+            row_layout.addWidget(details_button)
+            details = QWidget()
+            details_layout = QVBoxLayout(details)
+            details_layout.setContentsMargins(0, 4, 0, 0)
+            for field in ("identity", "fingerprint", "verified_at", "emulator", "runs", "limitations"):
+                value = QLabel()
+                value.setWordWrap(True)
+                value.setMinimumWidth(0)
+                value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                value.setObjectName(f"library_{game_id}_{field}")
+                labels[field] = value
+                details_layout.addWidget(value)
+            labels["limitations"].setText(self._compatible_modes(game))
+            row_layout.addWidget(details)
+            details.hide()
+            details_button.toggled.connect(details.setVisible)
+            self.details[game_id] = details
+            self.detail_buttons[game_id] = details_button
             self.rows[game_id] = labels
-            layout.addWidget(row)
+            self.generation_grids[generation].add_card(row)
         self._render()
         self._set_busy(False)
         if service is not None:
@@ -161,16 +194,22 @@ class RomLibraryPanel(QFrame):
 
     def apply_verification(self, results: Mapping[str, Mapping]) -> None:
         """Affiche un contrôle externe uniquement pour l'empreinte qu'il concerne."""
-        self._verified = {game_id: dict(result) for game_id, result in results.items()}
+        updated = {}
+        for game_id, result in results.items():
+            previous = self._verified.get(game_id, {})
+            timestamp = (previous.get("verified_at") if previous.get("sha256") == result.get("sha256")
+                         and previous.get("valid") == result.get("valid") else None)
+            updated[game_id] = dict(result)
+            updated[game_id].setdefault("verified_at", timestamp or datetime.now(timezone.utc).isoformat())
+        self._verified = updated
         self._render()
 
     def _render(self) -> None:
         for game_id, labels in self.rows.items():
             entry = self._entries.get(game_id)
             present = bool(self._present.get(game_id))
-            labels["source"].setText("ROM source · " + (
-                "Présente dans la bibliothèque privée" if present else
-                "Copie maîtresse introuvable" if entry else "Absente de la bibliothèque privée"))
+            labels["source"].setText("ROM · " + (
+                "Présente" if present else "Copie maîtresse introuvable" if entry else "Absente"))
             verification = self._verified.get(game_id)
             if verification is not None and (entry is None or verification.get("sha256") != entry.sha256):
                 verification = None
@@ -179,11 +218,20 @@ class RomLibraryPanel(QFrame):
             elif verification is None:
                 integrity = "À vérifier" if present else "Échec : copie maîtresse introuvable"
             elif verification.get("valid") is True:
-                integrity = "Dernier contrôle conforme · SHA-256 vérifié" if present else "Échec : copie maîtresse introuvable"
+                integrity = "SHA-256 conforme" if present else "Échec : copie maîtresse introuvable"
             else:
                 integrity = "Échec · " + (verification.get("error") or "empreinte ou identité non conforme")
             labels["integrity"].setText("Intégrité · " + integrity)
             labels["integrity"].setToolTip(f"SHA-256 de référence : {entry.sha256}" if entry else "")
+            labels["identity"].setText(f"{entry.game_code} · {entry.region} · Révision {entry.revision}" if entry else "Identité non disponible")
+            labels["fingerprint"].setText("SHA-256 :\n" + entry.sha256 if entry else "Sans empreinte")
+            date = verification.get("verified_at") if verification else None
+            if date:
+                try:
+                    date = datetime.fromisoformat(date).astimezone().strftime("%d/%m/%Y %H:%M:%S")
+                except (TypeError, ValueError):
+                    date = None
+            labels["verified_at"].setText("Dernier contrôle : " + date if date else "Non vérifiée dans cette session")
             labels["emulator"].setText("melonDS · " + (
                 "Disponible" if self._melonds_available is True else
                 "Indisponible" if self._melonds_available is False else "Disponibilité à vérifier"))

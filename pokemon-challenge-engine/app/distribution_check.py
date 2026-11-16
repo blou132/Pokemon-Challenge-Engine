@@ -67,8 +67,7 @@ def run_check(application, window, paths, report_path: Path) -> None:
         report["card_layout"] = wait_for_run_card_layout(application, window.runs_page, run.run_id)
         assert len(window.catalog.games) >= 4 and len(window.catalog.rules) >= 15
         assert species_types(1, "black")
-        for name in ("black.lua", "white.lua", "black2.lua", "white2.lua", "common/bridge.lua"):
-            assert (paths.resources / "lua" / name).is_file()
+
         for name in ("PceRandomizer.java", "PceBlzDecode.java", "PceBlzEncode.java"):
             assert (paths.resources / "tools/randomizer" / name).is_file()
         from tools.shiny_field_trial import ENCODER, patch_body

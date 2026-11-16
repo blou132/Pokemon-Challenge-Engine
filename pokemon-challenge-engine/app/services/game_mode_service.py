@@ -9,7 +9,6 @@ from app.core.profile_manager import ProfileManager
 from app.services.config_service import AppConfig
 from app.services.emulator_window_manager import EmulatorWindowManager
 from app.services.game_mode_config import GAME_IDS, SPEEDS, GameModeConfigStore, validate_config
-from app.services.launcher_service import LauncherService
 
 
 @dataclass(frozen=True)
@@ -22,14 +21,14 @@ class RunState:
     confirmed_speed: str | None = None
     native_controls: bool = False
     command_pending: bool = False
-    message: str = "DeSmuME reste dans une fenêtre séparée."
+    message: str = "Lancez une aventure pour jouer avec melonDS."
     window_title: str | None = None
     pid: int | None = None
 
 
 class GameModeService:
     def __init__(self, base_dir: Path, legacy_config: AppConfig, *, clock=monotonic,
-                 launcher_factory=LauncherService, window_manager=None):
+                 launcher_factory=None, window_manager=None):
         self.base_dir = Path(base_dir).resolve()
         self.legacy_config = legacy_config
         self.store = GameModeConfigStore(self.base_dir, legacy_config)
@@ -97,16 +96,6 @@ class GameModeService:
         options = self._run_options if self.state.running and selected == self.state.game_id else self.config["launch_profiles"][selected]
         return self._backup(options, "manual")
 
-    def _apply_launch_settings(self, options: dict) -> None:
-        """Configured only by explicit opt-in; exports preserve an INI backup."""
-        if options.get("emulator_kind") == "melonds":
-            raise ValueError("Réglez les commandes et graphismes dans Config de melonDS.")
-        from app.services.emulator_settings_service import EmulatorSettingsService
-        service = EmulatorSettingsService(Path(options["emulator_path"]),
-                                          running_probe=lambda: self.windows.running_executable(options["emulator_path"]))
-        # The settings adapter supplies the verified preset and profile exports.
-        service.apply_launch_profile(options, self.base_dir)
-
     def _owned_save_target(self, options: dict) -> bool:
         """A missing save is legitimate only for a verified run-owned target."""
         from app.core.run_manager import RunManager
@@ -156,17 +145,13 @@ class GameModeService:
             profile = self.profiles.load(profile_id)
             if profile.challenge.game_id != game_id:
                 raise ValueError("Le profil challenge et le jeu de lancement sont incompatibles.")
+        if options.get("emulator_kind") != "melonds":
+            raise ValueError("Cette ancienne partie exige une migration vers melonDS avant de jouer.")
         if self.windows.running_executable(options["emulator_path"]):
             raise ValueError("Cet exécutable d'émulateur est déjà en cours ; aucun second lancement effectué.")
-        config = AppConfig(self.legacy_config.retrobat_path, options["emulator_path"],
-                           {game_id: options["rom_path"]}, self.legacy_config.save_path)
-        if options.get("emulator_kind") == "melonds":
-            from app.services.melonds_runtime import MelonDSLauncher
-            if options["apply_settings"]:
-                raise ValueError("Réglez les commandes et graphismes dans Config de melonDS ; l'export DeSmuME est incompatible.")
-            launcher = MelonDSLauncher(options, bridge_environment=self.bridge_environment)
-        else:
-            launcher = self._launcher_factory(config)
+        from app.services.melonds_runtime import MelonDSLauncher
+        launcher = (self._launcher_factory(options) if self._launcher_factory else
+                    MelonDSLauncher(options, bridge_environment=self.bridge_environment))
         errors = launcher.validate(game_id)
         if errors:
             raise ValueError("\n".join(errors))
@@ -176,8 +161,6 @@ class GameModeService:
                 pending_backup = True
             else:
                 self._backup(options, "launch")
-        if options["apply_settings"] and options.get("emulator_kind") != "melonds":
-            self._apply_launch_settings(options)
         process = launcher.launch(game_id)
         self.process = process
         self._started = self._last_periodic = self._clock()
@@ -194,22 +177,16 @@ class GameModeService:
         self._pending_launch_backup = pending_backup
         self.state = RunState(game_id=game_id, profile_id=profile_id, running=True,
                               requested_speed=options["speed"], pid=process.pid,
-                              message=(("melonDS démarré. Connexion aux commandes de cette partie en cours."
-                                        if options.get("emulator_kind") == "melonds" else
-                                        "DeSmuME démarré. Vitesse demandée ; état réel non confirmé.") +
+                              message=("melonDS démarré. Connexion aux commandes de cette partie en cours." +
                                        (" Le premier backup sera créé après la première sauvegarde du jeu." if pending_backup else "") + native_notice))
         return process
 
     def request_speed(self, value: str) -> RunState:
         if value not in SPEEDS:
             raise ValueError("Vitesse inconnue.")
-        if self._run_options and self._run_options.get("emulator_kind") == "melonds":
-            self.request_native("speed", {"value": value})
-            self._native_launch_speed_pending = False
-            self.state = replace(self.state, requested_speed=value, confirmed_speed=None)
-            return self.state
-        self.state = replace(self.state, requested_speed=value, confirmed_speed=None,
-                             message="État demandé : " + value + ". Utilisez les raccourcis DeSmuME vérifiés ; état réel non confirmé.")
+        self.request_native("speed", {"value": value})
+        self._native_launch_speed_pending = False
+        self.state = replace(self.state, requested_speed=value, confirmed_speed=None)
         return self.state
 
     def request_native(self, command: str, parameters: dict | None = None):
@@ -297,7 +274,7 @@ class GameModeService:
             if first_backup_notice:
                 message = first_backup_notice
         if code is not None:
-            name = "melonDS" if options.get("emulator_kind") == "melonds" else "DeSmuME"
+            name = "melonDS" if options.get("emulator_kind") == "melonds" else "melonDS"
             message = f"{name} fermé." if code == 0 else f"{name} arrêté (code {code})."
             self._pending_launch_backup = False
             if first_backup_notice:
@@ -358,4 +335,10 @@ class GameModeService:
             return
         if self._run_options is None or self.state.pid != self.process.pid:
             raise ValueError("La session d'émulateur ne peut pas être identifiée. Fermez sa fenêtre manuellement.")
+        if self.native_commands is not None:
+            status = self.native_commands.refresh()
+            if status is not None and "close" in status["capabilities"]:
+                return self._send_native("close", {})
+        # Historical melonDS builds have a visible owned window. Their native
+        # WM_CLOSE still flushes saves; never terminate a process forcibly.
         self.windows.request_close(self.process.pid, executable=self._run_options["emulator_path"])

@@ -98,9 +98,9 @@ def test_nine_games_have_separate_presence_modes_and_run_counts(library_ui):
     assert len(panel.rows) == 9
     assert "Génération 4" in panel.rows["diamond"]["name"].text()
     assert "classique" in panel.rows["diamond"]["modes"].text()
-    assert "non disponibles" in panel.rows["diamond"]["modes"].text()
-    assert "Blanc FR0" in panel.rows["white"]["modes"].text()
-    assert "original uniquement" in panel.rows["black"]["modes"].text()
+    assert "non disponibles" in panel.rows["diamond"]["limitations"].text()
+    assert "Blanc FR0" in panel.rows["white"]["limitations"].text()
+    assert "original uniquement" in panel.rows["black"]["limitations"].text()
     assert "Présente" in panel.rows["white"]["source"].text()
     assert "Absente" in panel.rows["pearl"]["source"].text()
     assert "conforme" in panel.rows["white"]["integrity"].text()
@@ -108,6 +108,23 @@ def test_nine_games_have_separate_presence_modes_and_run_counts(library_ui):
     assert panel.rows["white"]["runs"].text().endswith("3")
     assert panel.rows["diamond"]["runs"].text().endswith("2")
     assert all(call[1] != application.thread() for call in service.calls)
+
+
+def test_library_cards_grouped_and_details_collapsible(library_ui):
+    application, page, service = library_ui
+    panel = page.library_panel
+    assert hasattr(panel, "generation_grids")
+    assert len(panel.generation_grids[4].cards) == 5
+    assert len(panel.generation_grids[5].cards) == 4
+    add_entry(service)
+    panel.refresh(verify=True)
+    wait_idle(application, panel)
+    assert panel.details["white"].isHidden()
+    panel.detail_buttons["white"].click()
+    assert not panel.details["white"].isHidden()
+    assert "a" * 64 in panel.rows["white"]["fingerprint"].text()
+    assert "IRAF" in panel.rows["white"]["identity"].text()
+    assert "Non vérifiée" not in panel.rows["white"]["verified_at"].text()
 
 
 def test_verification_runs_outside_gui_and_blocks_overlapping_import(library_ui):
@@ -202,12 +219,10 @@ def test_library_installation_report_has_no_legacy_dependency(library_ui):
     _, page, _ = library_ui
     page.set_detection_state({"library": True, "ready": True,
                               "game_states": {}, "games": [{"game_id": "white"}],
-                              "emulators": [{"kind": "melonds"}]})
-    assert "Prête" in page.installation_state.text()
-    labels = [label.text() for label in page.installation_summary.values()]
-    assert any("melonDS · Disponible" == label for label in labels)
-    assert any("1 / 9" in label for label in labels)
-    assert all("RetroBat" not in label and "Lua" not in label for label in labels)
+                              "emulators": [{"emulator_kind": "melonds"}]})
+    assert "melonDS prêt" == page.installation_state.text()
+    diagnostics = page.diagnostics.toPlainText()
+    assert "RetroBat" not in diagnostics and "Lua" not in diagnostics
 
 
 def test_external_verification_is_bound_to_displayed_master_hash(library_ui):
@@ -233,11 +248,13 @@ def test_library_cards_fit_settings_scroll(library_ui):
     page.resize(1110, 680)
     page.show()
     application.processEvents()
-    scroll = page.findChild(QScrollArea)
+    scroll = page.sections.widget(0).findChild(QScrollArea)
     assert scroll.horizontalScrollBar().maximum() == 0
-    scroll.ensureWidgetVisible(page.library_panel.rows["white2"]["runs"])
+    page.library_panel.detail_buttons["white2"].click()
     application.processEvents()
     label = page.library_panel.rows["white2"]["runs"]
+    scroll.ensureWidgetVisible(label)
+    application.processEvents()
     assert scroll.viewport().rect().contains(label.mapTo(scroll.viewport(), label.rect().center()))
 
 
@@ -282,7 +299,7 @@ def test_main_window_applies_library_report_and_real_run_counts(tmp_path, catalo
         window.open_installation()
         wait_idle(application, panel)
         assert window.pages.currentWidget() is window.settings_page
-        assert window.installation_dialog is None
+        assert not hasattr(window, "installation_dialog")
         assert not any(call[0] in {"verify", "import"} for call in service.calls)
     finally:
         wait_idle(application, panel)
@@ -293,10 +310,9 @@ def test_main_window_applies_library_report_and_real_run_counts(tmp_path, catalo
 
 @pytest.mark.parametrize("game_id", ["white", "diamond"])
 def test_new_adventure_uses_library_profile_and_identified_revision(tmp_path, catalog, monkeypatch, game_id):
-    from PySide6.QtWidgets import QDialog
     from app.services.game_mode_config import GameModeConfigStore
     from app.ui.main_window import MainWindow
-    from app.ui.run_dialogs import NewRunDialog
+    from app.services.run_launch_service import RunLaunchService
 
     application = QApplication.instance() or QApplication([])
     service = FakeLibrary(tmp_path)
@@ -307,7 +323,7 @@ def test_new_adventure_uses_library_profile_and_identified_revision(tmp_path, ca
     panel = window.settings_page.library_panel
     resumed = []
     monkeypatch.setattr(window, "resume_run", resumed.append)
-    monkeypatch.setattr(NewRunDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+    monkeypatch.setattr(RunLaunchService, "prepare", lambda self, run: {"health": {"ready": True}})
     # Creation records a frozen reference; actual copying/launch belongs to the
     # preparation service tests, so this test never executes an emulator.
     window._setup_service = SimpleNamespace(library=service)
@@ -324,10 +340,16 @@ def test_new_adventure_uses_library_profile_and_identified_revision(tmp_path, ca
             "library_integrity": {game_id: {"sha256": entry.sha256, "valid": True, "error": None}},
         })
         wait_idle(application, panel)
-        run = window.new_run(game_id=game_id)
-        assert run is not None
-        assert resumed == [run.run_id]
-        recorded = window.runs.load(run.run_id)
+        window.new_run(game_id=game_id)
+        window.new_run_page.create_button.click()
+        for _ in range(500):
+            application.processEvents()
+            if not window.create_prepare.is_busy:
+                break
+            QTest.qWait(10)
+        assert not window.create_prepare.is_busy
+        assert resumed == []
+        recorded, = window.runs.list_runs()
         assert recorded.launch_profile["rom_path"] == str(service.master_path(entry))
         assert recorded.launch_profile["emulator_kind"] == "melonds"
         assert recorded.launch_profile["_isolation_pending"] is True

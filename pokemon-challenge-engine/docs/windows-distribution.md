@@ -7,10 +7,12 @@ l'EXE. L'icône géométrique est celle de l'application ; la version est issue 
 La version numérique courante est `0.5.0` ; l’interface indique explicitement
 « en validation », sans présenter cette étape comme une validation achevée.
 
-Le nouveau lot et son annexe sont produits dans `runtime/windows-v05-20261104/`.
-Le [rapport des 2–4 novembre](v0.5-delivery-20261102.md) décrit ce lot ; les chemins
-`windows-v05-final-03` ci-dessous désignent la livraison historique conservée.
-Le manifeste du nouveau ZIP inclut le SHA du code, l'état Git et les empreintes
+Le [rapport des 2–4 novembre 2026](v0.5-delivery-20261102.md) décrit une livraison
+antérieure, conservée dans `runtime/windows-v05-20261104/`. Les chemins
+`windows-v05-final-03` désignent également une livraison historique. Ces essais
+ne valident pas l'EXE de la refonte actuelle : celui-ci doit être reconstruit,
+contrôlé et essayé après extraction dans un dossier indépendant.
+Le manifeste du ZIP inclut le SHA du code, l'état Git et les empreintes
 des entrées de construction. Une modification des sources pendant le build
 interrompt sa publication. Le ZIP contient les guides Markdown et sources PCE.
 
@@ -28,26 +30,38 @@ avant extraction. Les save states `.ml1` et les sauvegardes `.sav.bak` sont
 2. Ouvrir `Pokemon-Challenge-Engine.exe` par double-clic. Conserver les dossiers
    `_internal` et `third-party` près de lui ; aucune installation Python ou Java
    supplémentaire n’est demandée par ce paquet.
-3. Laisser la détection locale terminer. Depuis **Mes parties**, créer une
-   aventure ou utiliser l’import contrôlé ci-dessous pour reprendre des données
-   existantes. Les jeux absents et choix ambigus restent indiqués dans le diagnostic.
+3. Laisser la bibliothèque être vérifiée. Depuis **Accueil**, choisir l'un des
+   neuf jeux, puis **Préparer une partie**. Le formulaire garde ce jeu et demande
+   seulement **Configuration** et **Nom de la partie**. **Créer la partie** prépare
+   ses copies ; **Jouer** lance ensuite melonDS. **Mes parties** permet de reprendre
+   les aventures existantes et **Challenges** gère les configurations réutilisables.
+   Si un jeu manque, ouvrir **Paramètres → Bibliothèque de jeux**.
 4. Le raccourci Bureau est facultatif : utiliser `Create-Desktop-Shortcut.vbs`.
    Les erreurs de l’application sont consignées dans `logs` du dossier de données.
 
-Le nouveau ZIP et son annexe de sources se trouvent dans
-`runtime/windows-v05-20261104/` à la racine du dépôt. Le
-[rapport de livraison](v0.5-delivery-20261102.md)
-indique les SHA256, le commit utilisé et la portée exacte des essais. L’annexe
+Pour chaque nouvelle livraison, consigner son dossier, les SHA256, la révision
+du code et les essais effectivement réalisés dans un rapport distinct. Le
+[rapport de livraison des 2–4 novembre](v0.5-delivery-20261102.md) conserve les
+preuves de ce lot historique. L’annexe
 `Pokemon-Challenge-Engine-melonDS-dependency-sources.zip` doit accompagner le ZIP
 principal lors d’une redistribution ; elle n’est pas nécessaire au lancement.
 
 ## Données personnelles
 
-Les ressources `data`, `lua` et `tools/randomizer` sont immuables. L'application
+Les ressources `data` et `tools/randomizer` sont immuables. L'application
 Python continue d'utiliser son dossier existant. L'EXE utilise par défaut
 `%LOCALAPPDATA%/Pokemon-Challenge-Engine` pour les parties, les copies ROM,
 sauvegardes, states, backups, profils, préférences et journaux tournants.
 Une mise à jour de l'EXE ne remplace pas ce stockage.
+
+La bibliothèque de ROM maîtresses reste toujours à
+`%LOCALAPPDATA%\Pokemon-Challenge-Engine\library`, en développement, avec l'EXE
+et en mode portable. Ni `--data-dir` ni le marqueur portable ne la déplacent.
+Les neuf jeux déjà importés sont retrouvés sans réimportation. Chaque nouvelle
+aventure vérifie le SHA-256 de sa maîtresse et prépare une copie indépendante ;
+les transformations reçoivent uniquement une copie privée. Les archives dans
+`roms sources`, les maîtresses et leur manifeste sont exclus des nettoyages,
+constructions et distributions publiques.
 
 `--data-dir` permet un chemin absolu explicite. Un dossier non inscriptible,
 un lien/jonction ou une destination dans `_internal` produit une erreur ; aucun
@@ -62,7 +76,7 @@ Le marqueur peut aussi être créé avec un éditeur de texte si les scripts VBS
 sont désactivés par Windows. Le dossier portable doit être disponible hors ligne
 et inscriptible. Lors des mises à jour, conserver `user-data` et le marqueur.
 
-L'import dans **Paramètres → Données et anciennes parties** affiche le nombre
+L'action **Paramètres → Données et sauvegardes → Importer une ancienne installation…** affiche le nombre
 de parties, modèles et préférences avant confirmation. Sélectionner le dossier
 de données affiché dans les paramètres de l’ancienne application : pour la
 version Python, il s’agit normalement de `pokemon-challenge-engine/`, qui
@@ -82,10 +96,18 @@ pas réécrits. Les sources, ROM externes et sauvegardes originales ne sont
 jamais modifiées. Fermer l'ancien PCE et les émulateurs avant l'import, puis
 redémarrer la nouvelle application.
 
+Cette conservation des formats historiques ne réactive pas DeSmuME. Avant de
+jouer une ancienne partie, sa [migration explicite vers melonDS](melonds-migration.md)
+copie la ROM et convertit une sauvegarde batterie Gen V reconnue ; ses anciens
+save states sont conservés sans conversion. L'import d'une sauvegarde seule
+dispose de l'action **Importer une sauvegarde de jeu…** dans le même onglet.
+Gen IV reste limité aux nouvelles parties classiques, sans import de sauvegarde
+ni suivi d'équipe ou transformation Gen V.
+
 **Déplacement d'un dossier portable existant :** les chemins de parties sont
 absolus ; déplacer `user-data` seul ne les répare pas automatiquement.
 Démarrer PCE avec un dossier de données neuf (`--data-dir`), puis utiliser
-**Paramètres → Données et anciennes parties** pour importer le dossier
+**Paramètres → Données et sauvegardes → Importer une ancienne installation…** pour importer le dossier
 déplacé. L'ancien emplacement n'a pas besoin d'exister : son ancrage est déduit
 uniquement des chemins cohérents `runs/<UUID>/play` ou `play-melonds`, puis
 vérifié avec les manifestes, identités et empreintes des fichiers copiés.
@@ -95,8 +117,8 @@ sauvegarde attendue absente interrompent l'import avant publication. Le dossier
 déplacé reste intact ; une collision dans la destination n'est jamais écrasée.
 
 L'import utilise le préfixe Unicode Windows uniquement dans son dossier temporaire,
-pour éviter que celui-ci ne rende trop long un chemin final encore accepté par
-DeSmuME. Les chemins enregistrés et transmis à l'émulateur restent ordinaires.
+pour limiter les problèmes de longueur lors de la copie de dispositions anciennes.
+Les chemins enregistrés et transmis à melonDS restent ordinaires.
 Aucun réglage du registre n'est modifié. Voir la
 [documentation Microsoft des chemins longs](https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation).
 
@@ -108,8 +130,11 @@ Depuis la racine du dépôt, avec un Python Windows existant :
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r pokemon-challenge-engine\packaging\windows\requirements-build.txt
 .\.venv\Scripts\python.exe pokemon-challenge-engine\packaging\windows\fetch_qt_sources.py --output runtime\qt-sources
-.\.venv\Scripts\python.exe pokemon-challenge-engine\packaging\windows\build_windows.py --output runtime\windows-build --qt-sources runtime\qt-sources
+.\.venv\Scripts\python.exe pokemon-challenge-engine\packaging\windows\build_windows.py --output runtime\windows-build --qt-sources runtime\qt-sources --component CHEMIN_COMPOSANT_MELONDS_VERIFIE --component CHEMIN_COMPOSANT_RANDOMIZER_VERIFIE
 ```
+
+Remplacer les deux chemins de composants par les dossiers préparés et vérifiés
+selon la section ci-dessous. Le composant melonDS est nécessaire pour jouer.
 
 Le dossier de sortie doit être nouveau. Le script refuse de supprimer ou
 d'écraser un ancien build. Il produit l'EXE, le ZIP, son SHA256 et un inventaire
@@ -118,9 +143,13 @@ PyInstaller 6.22.3, ses dépendances et PySide6 6.11.2. Le contrôle initial a
 utilisé CPython 3.13.7 x64. Il ne promet pas des octets identiques entre deux
 versions de Python ou de Windows.
 
-Seuls les catalogues JSON, le Lua, les sources Java et notices attendues sont
-embarqués. Les outils externes locaux, configurations, ROM et sauvegardes sont
-exclus. L'analyse de bibliothèques Windows vient du runtime Python et des wheels
+Seuls les catalogues JSON, les icônes SVG, les sources Java et notices attendues sont embarqués
+comme ressources applicatives ; les scripts Lua historiques ont été retirés.
+Les composants explicitement fournis sont vérifiés séparément. Les outils locaux
+non déclarés, configurations personnelles, ROM et sauvegardes sont exclus.
+Les sources applicatives et documents imbriqués suivent l'inventaire enregistré,
+avec contrôle des empreintes et refus des fichiers personnels avant copie.
+L'analyse de bibliothèques Windows vient du runtime Python et des wheels
 officiels ; aucun dossier d'émulateur de l'utilisateur n'est parcouru.
 
 Les modules Qt inutilisés PDF/Quick/VirtualKeyboard sont exclus en retirant leurs
@@ -136,15 +165,16 @@ Sources primaires : [PyInstaller onedir et windowed](https://pyinstaller.org/en/
 [sources Qt 6.11.2](https://download.qt.io/official_releases/qt/6.11/6.11.2/submodules/),
 [sources PySide 6.11.2](https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.11.2-src/).
 
-## Composants tiers optionnels
+## Composants tiers vérifiés
 
 Ajouter `--component CHEMIN` à la construction pour inclure un composant déjà
 compilé et vérifié. Il est copié dans `third-party/<name>` près de l'EXE, avec son
 manifeste. Le composant melonDS utilise `name: "melonDS"` ; son chemin est donc
 `resolve_app_paths().installation / "third-party" / "melonDS"`.
-Les nouvelles parties présélectionnent melonDS uniquement si son composant est
-vérifié. DeSmuME reste sélectionnable et reste le défaut sans composant valide.
-Le moteur des parties et profils existants n’est pas modifié.
+melonDS est l'unique moteur utilisé. Si son composant est absent ou invalide,
+le lancement est refusé ; aucun autre émulateur n'est sélectionné en repli.
+Les anciennes données et profils restent conservés. Les sources du composant
+d'affichage intégré et ses limites sont décrites dans [melonds-display.md](melonds-display.md).
 
 `component-manifest.json` doit contenir `name`, `version`, `source_url` HTTPS,
 `license_file` et `files` (chemins relatifs POSIX associés à leur SHA256). Les
@@ -160,12 +190,16 @@ le curl Windows existant lorsque le magasin de certificats Python échoue ; TLS
 reste vérifié. Les sources peuvent être distribuées dans une annexe clairement
 identifiée avec le paquet melonDS. Aucune installation système n'est effectuée.
 
-L'annexe préparée est `runtime/Pokemon-Challenge-Engine-melonDS-dependency-sources.zip`
+L'annexe de dépendances préparée pour la livraison des 2–4 novembre 2026 est
+`runtime/Pokemon-Challenge-Engine-melonDS-dependency-sources.zip`
 (SHA256 `e7f2937a5908e05d87e1ec3c46386a1b36622f9e30472a322132e3230643082c`).
 La joindre à côté du ZIP principal dans la livraison et les redistributions qui
 incluent melonDS. Ses 14 sources exactes, signatures et notices complémentaires
 sont inventoriées dans son README et ses manifestes. L'annexe est indépendante
 du manifeste runtime immuable de melonDS ; elle n'est pas copiée dans les parties.
+Avant réutilisation, vérifier que ses versions correspondent aux dépendances du
+nouveau composant. Les sources modifiées de melonDS doivent aussi correspondre
+au binaire distribué ; les anciennes preuves ne suffisent pas à cette vérification.
 
 Le composant Randomizer peut être préparé par
 `packaging/windows/prepare_randomizer_component.py --output DOSSIER_NEUF --cache DOSSIER_CACHE --curl CHEMIN_CURL --zx-jar CHEMIN_JAR_ZX`.
@@ -201,7 +235,15 @@ la configuration, puis la même identité de partie et les trois badges synthét
 après redémarrage. Il produit deux captures et des rapports JSON.
 
 Ce pilote de contrôle n'émule pas un jeu, n'utilise aucune ROM personnelle
-et ne constitue pas un essai sur une installation Windows vierge. Le paquet 03
+et ne constitue pas un essai sur une installation Windows vierge. Son mode
+`--self-test` utilise une bibliothèque isolée dans le dossier de contrôle.
+La découverte de la bibliothèque permanente et la reprise réelle doivent être
+vérifiées séparément, avec des aventures de validation et un contrôle des
+empreintes des sources, maîtresses et manifeste avant/après.
+
+### Preuves historiques — octobre et 2–4 novembre 2026
+
+Les résultats suivants concernent les paquets antérieurs à la refonte. Le paquet 03
 a aussi été lancé deux fois sans argument avec un marqueur portable : `user-data`
 et son journal persistent entre les fermetures normales, sans modifier les
 fichiers distribués. L'activation par VBS, le raccourci Bureau et un déplacement

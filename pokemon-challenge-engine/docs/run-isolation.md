@@ -1,77 +1,27 @@
-# Fichiers propres à une aventure — V0.4.1
+# Fichiers propres à une aventure
 
-La préparation conserve `runs/<uuid>/run.json` et ajoute `play/`. La ROM porte
-le jeu et l'UUID ; DeSmuME dispose de son exécutable, de ses DLL Lua locales
-vérifiées et de son INI. Battery, States, StateSlots et les nouveaux backups
-ont chacun une destination propre à la partie. L'installation RetroBat n'est
-jamais copiée par récursion.
+Une nouvelle aventure conserve `runs/<uuid>/run.json` et crée `play-melonds/`. Cet espace contient une ROM portant le jeu et son UUID, une copie vérifiée du moteur, sa configuration portable, les sauvegardes `.sav`, les save states et les backups.
 
-## Sources documentées
+## Préparation
 
-Ces références sont épinglées au commit officiel DeSmuME
-`1275dc64f5d1f5ef18dc1bc1fa9e012024b6df1a`. Le build Windows reconnu est
-identifié par empreinte dans `app/services/emulator_capabilities.py`.
+La référence de la maîtresse contient le SHA-256, l’identité ROM et son emplacement dans la bibliothèque permanente. La préparation relit cette référence et vérifie la maîtresse avant la copie. Une transformation reçoit uniquement une copie privée. Le résultat et ses preuves sont copiés dans l’aventure ; la source n’est jamais modifiée.
 
-| Comportement | Source officielle |
-| --- | --- |
-| L'INI se trouve près de l'exécutable ; TEMP déclenche une redirection particulière | [GetINIPath](https://github.com/TASEmulators/desmume/blob/1275dc64f5d1f5ef18dc1bc1fa9e012024b6df1a/desmume/src/frontend/windows/winutil.cpp#L33) |
-| Battery, States et StateSlots relatifs sont résolus depuis le module | [path.cpp](https://github.com/TASEmulators/desmume/blob/1275dc64f5d1f5ef18dc1bc1fa9e012024b6df1a/desmume/src/path.cpp#L265) |
-| Battery/nom-ROM.dsv est chargé ; un .sav peut être essayé si le .dsv manque | [BackupDevice](https://github.com/TASEmulators/desmume/blob/1275dc64f5d1f5ef18dc1bc1fa9e012024b6df1a/desmume/src/mc.cpp#L203) |
-| Les slots utilisent StateSlots/nom-ROM.ds0 à .ds9 ; leurs backups restent dans ce dossier | [saves.cpp](https://github.com/TASEmulators/desmume/blob/1275dc64f5d1f5ef18dc1bc1fa9e012024b6df1a/desmume/src/saves.cpp#L744) |
-| L'autoload utilise le nom de la ROM dans le dossier Lua configuré | [main.cpp](https://github.com/TASEmulators/desmume/blob/1275dc64f5d1f5ef18dc1bc1fa9e012024b6df1a/desmume/src/frontend/windows/main.cpp#L2844) |
+Un dossier de staging appartenant à l’opération reçoit les fichiers. La publication n’intervient qu’après vérification des empreintes, de l’identité, des chemins et du composant. Les modifications concurrentes, liens, fichiers partagés et incohérences de provenance sont refusés. Une erreur avant publication ne nettoie que ce staging ; une publication durable conserve les fichiers désormais référencés.
 
-Changer seulement le nom ou le dossier de la ROM ne suffit pas à établir
-l'isolation. La préparation refuse TEMP, les chemins trop longs, les liens et
-les builds non reconnus.
-Le support Lua doit être vérifié avant la copie. Si une DLL manque, réparez-le
-dans **Installation & diagnostic**, puis reprenez la partie ; aucun environnement
-incomplet n'est publié.
+Aucune sauvegarde fictive n’est créée. Une absence de `.sav` n’est autorisée que si l’aventure n’en a jamais importé ni observé. Après sa première apparition, le marqueur `save-observed.json` empêche de traiter sa disparition comme une nouvelle partie. Un backup de lancement demandé avant la première sauvegarde est différé jusqu’à la création réelle du fichier.
 
-## Création, import et reprise
+## Reprise et suppression
 
-**Nouvelle aventure** commence sans sauvegarde copiée et sans `.dsv` fabriqué
-par PCE. **Importer une sauvegarde existante** copie uniquement le fichier choisi
-après confirmation. Les copies sont comparées par SHA-256 ; les sources restent
-intactes. Un backup de lancement demandé avant le premier `.dsv` est différé
-jusqu'à sa présence, sans désactiver l'option.
+La reprise vérifie les fichiers possédés, les empreintes, les chemins de sortie et la provenance des transformations. Une copie disparue n’est jamais remplacée automatiquement par la maîtresse ou une ancienne sauvegarde partagée. Le moteur est lancé avec son identité de session et sa ROM ; le suivi reste attaché à cette aventure.
 
-Une ancienne partie garde ses références jusqu'à **Préparer des copies
-indépendantes**. Cette action copie aussi les slots et le state manuel portant
-le nom de sa ROM dans les dossiers configurés. Les autres noms ne sont pas
-associés par supposition. Règles, sessions, historique et anciens backups sont
-conservés.
+La suppression est bornée à son dossier UUID et précédée d’un inventaire. Elle refuse une session active, un processus encore vivant, des références partagées entre parties, des liens, des modifications concurrentes et les fichiers ambigus. Les fichiers externes référencés restent hors de son périmètre.
 
-`play/isolation.json` permet de contrôler identité, empreintes et chemins avant
-lancement. Une copie manquante ne déclenche pas de réassociation avec RetroBat.
-Un `.dsv` importé, ou déjà observé lors d'une vérification, ne peut pas disparaître
-silencieusement : PCE demande une restauration. Un marqueur `save-observed.json`
-mémorise cette observation sans écrire dans le fichier du jeu.
-Cette présence est aussi constatée à la fermeture du processus, même lorsque
-les backups automatiques sont désactivés.
+## Compatibilité historique
 
-## Fermeture et suppression
+`play/` désigne l’ancien format DeSmuME et reste lisible pour la migration/import. Il n’est plus préparé ni lancé par PCE. La [migration melonDS](melonds-migration.md) crée un nouvel espace et conserve l’ancien. Les save states ne sont pas convertis.
 
-Le changement de partie demande confirmation, puis une fermeture normale du
-processus suivi. Après son arrêt, Lua est arrêté avant activation du nouvel UUID.
-La fermeture utilise [WM_CLOSE](https://learn.microsoft.com/windows/win32/winmsg/wm-close),
-sans terminaison forcée ; une confirmation de DeSmuME doit être traitée dans sa
-fenêtre. Enregistrez dans le jeu avant de confirmer le changement.
+Une mise à jour du composant melonDS conserve l’ancien dossier moteur et son manifeste sous `component-history/<identifiant>/`. La configuration portable est recopiée, sans toucher à la ROM ou aux sauvegardes. Une validation finale défaillante restaure l’ancien moteur.
 
-La suppression exige une session arrêtée, la sauvegarde finale du suivi et son
-détachement. Le dossier, les fichiers et les références externes conservées sont
-présentés dans la confirmation. L'inventaire et les empreintes sont revérifiés.
-Une modification, un lien, un processus ouvert ou une référence entrante d'une
-autre partie bloque la suppression. Un échec disque peut laisser une suppression
-partielle : le message le signale, sans annoncer de retour arrière complet.
-L'archivage conserve tous les fichiers.
+## Tests
 
-## Portée des vérifications
-
-Les tests automatisés utilisent des ROM et sauvegardes synthétiques pour les
-copies, conflits, erreurs, imports et suppressions. Ils ne prouvent pas le
-chargement d'une sauvegarde par un vrai jeu. Les essais réels et leurs limites
-sont consignés séparément dans [verification.md](verification.md).
-
-PCE ne bloque pas les commandes utilisées directement dans DeSmuME. Les règles
-de challenge restent distinctes de l'isolation : aucune écriture RAM ni
-modification du contenu d'une ROM n'est ajoutée.
+`test_run_isolation`, `test_melonds_run`, `test_melonds_component_update`, `test_run_first_save_backup`, `test_moved_data_import`, `test_run_deletion` et `test_run_randomizer_isolation` utilisent des données synthétiques. Ils couvrent les copies indépendantes, les sauvegardes, les rollbacks, la concurrence, les chemins croisés et les migrations.

@@ -1,7 +1,7 @@
 """Reproducible, external ZX transformations; input files are never tool outputs.
 
 The adapter calls ZX's explicit-seed Java API, not its seed-less CLI. A successful
-transformation proves a structurally reread ROM, not playability in DeSmuME.
+transformation proves a structurally reread ROM, not playability in the emulator.
 """
 
 from dataclasses import dataclass
@@ -375,6 +375,8 @@ class RomTransformationService:
             output_hash = file_hash(output)
             if source_hash == output_hash:
                 raise ValueError("La transformation n'a pas modifié la ROM.")
+            # Schema v1 retains validation.lua for existing transformation provenance.
+            # No producer is invoked here; "not_tested" makes no live-tracking claim.
             manifest = {"schema_version": 1, "owner": OWNER, "created_at": utc_now(), "game_id": game_id,
                         "game_code": found[1], "region": "FR", "revision": 0,
                         "tool": {"name": "Universal Pokemon Randomizer ZX", "version": ZX_VERSION,

@@ -12,7 +12,7 @@ from app.models.run import utc_now
 from app.services import rom_transformation_service as transformation_module
 from app.services.run_transformation_provider import RunTransformationProvider
 from test_rom_transformation import transformation  # shared fake-tool fixture
-from test_run_isolation import environment, create, tree  # owned PE/Lua fixture
+from synthetic_runs import component, environment, create, tree
 
 
 def challenge(*, configured=True, seed=512):
@@ -66,7 +66,7 @@ def test_randomization_requires_new_adventure_without_import(randomizer, state):
     elif state == "active": run.status = "active"
     env.manager.save(run)
     source = tree(env.source)
-    with pytest.raises(ValueError, match="nouvelle aventure"):
+    with pytest.raises(ValueError, match="nouvelle|compatibles|existante"):
         env.service.isolate(run, **kwargs)
     assert tree(env.source) == source
     assert not env.service.directory(run).exists()

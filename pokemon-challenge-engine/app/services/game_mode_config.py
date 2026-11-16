@@ -20,9 +20,9 @@ SPEEDS = ("x1", "x2", "x4", "MAX")
 
 
 def launch_defaults(game: str, legacy: AppConfig, base: Path) -> dict:
-    return {"game_id": game, "emulator_kind": "desmume", "rom_path": legacy.rom_paths.get(game, ""), "emulator_path": legacy.desmume_path,
+    return {"game_id": game, "emulator_kind": "melonds", "rom_path": "", "emulator_path": "",
             "ini_path": "", "controls_profile": "default", "graphics_preset": "original", "speed": "x1",
-            "game_mode": True, "apply_settings": False, "challenge_profile_id": None, "lua_connection": "ask",
+            "game_mode": True, "apply_settings": False, "challenge_profile_id": None, "lua_connection": "manual",
             "save_path": "", "save_state_directory": "", "save_state_stem": "",
             "backup_directory": str(base / "backups"), "backup_on_launch": False, "backup_on_close": False,
             "backup_periodic": False, "backup_interval_minutes": 10, "backup_retention": 10,

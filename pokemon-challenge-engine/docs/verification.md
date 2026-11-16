@@ -590,7 +590,7 @@ Il ne prépare pas l'autoload à la place de l'application et n'ouvre pas Lua Sc
 Build testé : DeSmuME x64 0.9.14 git#a779eb7, SHA-256
 `34fe290e387722f1b4320751bf0b0f50844079833c7dce57c273d6b054becac0`.
 Les sources du mécanisme officiel restent distinctes de cette preuve réelle,
-dans [lua-runtime.md](lua-runtime.md) et [desmume-bridge.md](desmume-bridge.md).
+dans [lua-runtime.md](legacy-removal-2026-11-06.md) et [desmume-bridge.md](legacy-removal-2026-11-06.md).
 
 | Contrôle | Résultat réel du dernier essai |
 | --- | --- |
@@ -835,7 +835,7 @@ Le scénario de jeu utilisateur ci-dessous constitue une preuve distincte.
 
 L'autoload officiel a été vérifié sur ces copies. Il utilise `[Scripting] AutoLoad`
 et le script nommé comme la ROM dans `[PathSettings] Lua` ; voir les
-[sources et limites](lua-runtime.md). Le produit ne change pas silencieusement
+[sources et limites](legacy-removal-2026-11-06.md). Le produit ne change pas silencieusement
 cette politique globale ni les scripts personnels : **Run reste manuel dans le
 parcours livré**. La création de session, le chemin à copier et l'ouverture du
 dossier sont assistés. Aucun argument CLI Lua n'est inventé.
@@ -1158,7 +1158,7 @@ et `party: null`, sans prétendre avoir mesuré une équipe vide. Aucun niveau,
 PV ou identifiant d'espèce réel n'a donc été validé. Pokémon Noir et les
 autres régions n'ont pas été testés dans un émulateur réel.
 
-Pour terminer cette validation, suivre [la procédure de connexion](desmume-bridge.md),
+Pour terminer cette validation, suivre [la procédure de connexion](legacy-removal-2026-11-06.md),
 ouvrir une partie française de révision 0 avec une équipe, puis comparer le
 nombre de Pokémon, leurs niveaux et leurs PV affichés dans le jeu et dans
 l'application. Relever le code/révision, le build d'émulateur et le profil

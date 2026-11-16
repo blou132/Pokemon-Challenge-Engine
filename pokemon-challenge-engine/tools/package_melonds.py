@@ -119,8 +119,8 @@ def package(source: Path, msys: Path, output: Path) -> dict:
                 continue
             archive.add(path, arcname="melonDS-1.1-pce.2/" + relative.as_posix(), recursive=False)
         for name in ("tools/prepare_melonds_source.py", "tools/build_melonds.ps1", "tools/package_melonds.py",
-                     "native/melonds/PCEBridge.h", "native/melonds/PCECommands.h", "native/melonds/PCEWindowCommands.h", "native/melonds/PCEInputPulse.h", "data/memory_profiles.json", "data/tracking_profiles.json",
-                     "docs/melonds-bridge.md"):
+                     "native/melonds/PCEBridge.h", "native/melonds/PCECommands.h", "native/melonds/PCEWindowCommands.h", "native/melonds/PCEInputPulse.h", "native/melonds/PCEDisplay.h", "data/memory_profiles.json", "data/tracking_profiles.json",
+                     "docs/melonds-bridge.md", "docs/melonds-display.md"):
             archive.add(PROJECT / name, arcname="pce-build/" + name, recursive=False)
     (output / "dependency-sources.json").write_text(json.dumps(packages, indent=2) + "\n", encoding="utf-8")
     shutil.copy2(source / "pce-source.json", output / "pce-source.json")
@@ -128,7 +128,7 @@ def package(source: Path, msys: Path, output: Path) -> dict:
     (output / "qt.conf").write_text("[Paths]\nPlugins = .\n", encoding="utf-8")
     (output / "BUILD-NOTICE.txt").write_text(
         "melonDS 1.1-pce.2; upstream commit " + COMMIT + "\n"
-        "PCE modification: read-only frame snapshots, session-scoped native commands; GDB disabled.\n"
+        "PCE modification: native framebuffer/input IPC, session-scoped native commands; GDB disabled.\n"
         "GPL-3.0-or-later. Corresponding modified emulator source is in sources/.\n"
         "DLLs are dynamically linked and may be replaced with compatible rebuilt versions.\n"
         "dependency-sources.json lists the exact MSYS2 source packages and license identifiers.\n"

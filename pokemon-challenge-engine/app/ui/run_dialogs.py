@@ -5,7 +5,7 @@ from datetime import datetime
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QDateTime, QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QDateTime, Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox, QDateTimeEdit, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QHBoxLayout, QHeaderView, QLineEdit, QListWidget, QListWidgetItem,
@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QTextBrowser, QTextEdit, QVBoxLayout, QWidget,
 )
 
-from app.ui.widgets.common import INSTALLATION_LABELS, label
+from app.ui.widgets.common import label
 from app.ui.widgets.nuzlocke import species_name
 from app.ui.widgets.rule_observation import rule_observation_text, shiny_label
 from app.ui.widgets.allowed_pokemon import AllowedPokemonDialog
@@ -22,11 +22,8 @@ from app.core.allowed_pokemon import designation_purpose
 from app.core.manual_rule_event import ACTIONS, MANUAL_RULES, ENCOUNTER_KINDS, ENCOUNTER_OUTCOMES, capture_records
 from app.ui.widgets.manual_rule_event import ManualRuleEventDialog
 from app.services.save_manager_service import SaveManagerService
-from app.services.rom_transformation_service import SHINY_SCOPE, transformation_options
 from app.services.run_transformation_provider import RunTransformationProvider
-from app.core.challenge_engine import ChallengeEngine
-from app.models.challenge import Challenge
-from app.ui.challenge_page import ChallengePage, challenge_summary
+from app.ui.challenge_page import challenge_summary
 
 
 STATUS_LABELS = {"preparing": "Préparation", "active": "En cours", "finished": "Terminée",
@@ -115,379 +112,8 @@ def prompt_run_action(parent, catalog, run, action):
     raise ValueError("Action de partie inconnue.")
 
 
-class RunChallengeDialog(QDialog):
-    """Embed the existing editor and engine; no profile or game files are written."""
-
-    def __init__(self, catalog, game_id, parent=None, *, challenge=None, base_dir=None):
-        super().__init__(parent)
-        self.game_id = game_id
-        self.setWindowTitle("Configurer les règles de la partie")
-        self.resize(1000, 700)
-        layout = QVBoxLayout(self)
-        self.editor = ChallengePage(catalog, None, self, configuration_only=True)
-        if base_dir is not None:
-            self.editor.set_randomizer_base_dir(base_dir)
-        self.editor.game_combo.setCurrentIndex(self.editor.game_combo.findData(game_id))
-        self.editor.game_combo.setEnabled(False)
-        if challenge is not None:
-            self.editor.load_challenge(Challenge.from_dict(challenge))
-        layout.addWidget(self.editor, 1)
-        self.error_label = label("", "error")
-        self.error_label.hide()
-        layout.addWidget(self.error_label)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Utiliser cette configuration")
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Annuler")
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
-    def configuration(self):
-        if self.editor.challenge is None:
-            raise ValueError("La configuration du challenge n'est pas prête.")
-        return self.editor.challenge.to_dict()
-
-    def accept(self):
-        # The editor invalidates its preview after every setting change. Generate
-        # through the same engine only when the current preview is stale.
-        if self.editor.challenge is None:
-            self.editor.generate()
-        challenge = self.editor.challenge
-        errors = self.editor.engine.validate(challenge) if challenge is not None else [self.editor.feedback.text()]
-        if challenge is not None and challenge.game_id != self.game_id:
-            errors.append("Le challenge ne correspond pas au jeu de la partie.")
-        if errors:
-            self.error_label.setText("\n".join(errors))
-            self.error_label.show()
-            return
-        super().accept()
 
 
-class NewRunDialog(QDialog):
-    """Choose independent adventure files; importing a save requires confirmation."""
-
-    def __init__(self, catalog, profiles, launch_profiles, parent=None, *, profile=None, base_dir=None):
-        super().__init__(parent)
-        self.catalog = catalog
-        self.base_dir = base_dir
-        self.profiles = list(profiles)
-        self.launch_profiles = deepcopy(launch_profiles)
-        self.installation_states = {}
-        self.custom_challenge = None
-        self._loading = False
-        self.setWindowTitle("Nouvelle partie")
-        self.resize(700, 690)
-        layout = QVBoxLayout(self)
-        layout.addWidget(label("Commencer une partie", "title"))
-        layout.addWidget(label("Chaque partie dispose d'une copie indépendante de la ROM, de ses sauvegardes et de sa progression PCE. Un modèle de challenge est une configuration réutilisable.", "muted"))
-        form = QFormLayout()
-        self.game_combo = QComboBox()
-        for game in catalog.games.values():
-            if game.supports_melonds:
-                self.game_combo.addItem(game.name, game.id)
-        self.profile_combo = QComboBox()
-        from app.services.melonds_runtime import find_installation
-        self.melonds_executable = find_installation(base_dir) if base_dir is not None else None
-        self.emulator_combo = QComboBox()
-        self.emulator_combo.addItem("DeSmuME · Lua", "desmume")
-        self.emulator_combo.addItem("melonDS · suivi PCE en lecture seule", "melonds")
-        self.emulator_combo.model().item(1).setEnabled(self.melonds_executable is not None)
-        if self.melonds_executable is not None:
-            self.emulator_combo.setCurrentIndex(self.emulator_combo.findData("melonds"))
-        self.emulator_combo.setToolTip("melonDS nécessite le composant PCE vérifié fourni avec la distribution Windows.")
-        self.source_combo = QComboBox()
-        for text, key in (("Partie classique", "classic"), ("Depuis un modèle existant", "profile"),
-                          ("Challenge personnalisé", "custom")):
-            self.source_combo.addItem(text, key)
-        self.configure_button = QPushButton("Configurer les règles…")
-        self.configure_button.clicked.connect(self._configure_custom)
-        self.name_edit = QLineEdit()
-        self.name_edit.setMaxLength(100)
-        self.save_mode_combo = QComboBox()
-        self.save_mode_combo.addItem("Nouvelle aventure — sans ancienne sauvegarde", "new")
-        self.save_mode_combo.addItem("Importer une sauvegarde existante", "import")
-        self.save_edit = QLineEdit()
-        self.save_edit.setPlaceholderText("Sauvegarde existante à copier dans cette partie")
-        save_row = QHBoxLayout()
-        self.save_row = save_row
-        save_row.addWidget(self.save_edit, 1)
-        browse = QPushButton("Choisir…")
-        browse.clicked.connect(self._browse_save)
-        save_row.addWidget(browse)
-        self.configured_save_button = QPushButton("Choisir la sauvegarde détectée / configurée")
-        self.configured_save_button.clicked.connect(self._use_configured_save)
-        form.addRow("Jeu", self.game_combo)
-        form.addRow("Émulateur", self.emulator_combo)
-        form.addRow("Configuration", self.source_combo)
-        form.addRow("Modèle", self.profile_combo)
-        form.addRow("", self.configure_button)
-        form.addRow("Nom de la partie", self.name_edit)
-        form.addRow("Début de l'aventure", self.save_mode_combo)
-        form.addRow("Sauvegarde à importer", save_row)
-        form.addRow("", self.configured_save_button)
-        self.form = form
-        layout.addLayout(form)
-        self.environment_label = label("", "muted")
-        self.rules_label = label("", "muted")
-        layout.addWidget(self.rules_label)
-        layout.addWidget(self.environment_label)
-        layout.addWidget(label("La ROM d'origine reste intacte. Une nouvelle aventure démarre sans sauvegarde : le jeu créera la sienne. Un import copie uniquement la sauvegarde choisie, après confirmation, sans modifier le fichier d'origine.", "muted"))
-        self.error_label = label("", "error")
-        self.error_label.hide()
-        layout.addWidget(self.error_label)
-        layout.addStretch()
-        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Créer la partie")
-        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Annuler")
-        self.buttons.accepted.connect(self.accept)
-        self.buttons.rejected.connect(self.reject)
-        layout.addWidget(self.buttons)
-        self.game_combo.currentIndexChanged.connect(self._game_changed)
-        self.source_combo.currentIndexChanged.connect(self._source_changed)
-        self.profile_combo.currentIndexChanged.connect(self._profile_changed)
-        self.save_mode_combo.currentIndexChanged.connect(self._save_mode_changed)
-        self._game_changed()
-        if profile is not None:
-            index = self.game_combo.findData(profile.challenge.game_id)
-            if index >= 0:
-                self.game_combo.setCurrentIndex(index)
-                self.source_combo.setCurrentIndex(self.source_combo.findData("profile"))
-                self.profile_combo.setCurrentIndex(self.profile_combo.findData(profile.id))
-                self.name_edit.setText(profile.name)
-
-    def _game_changed(self):
-        game_id = self.game_combo.currentData()
-        self._loading = True
-        classic_only = self.catalog.games[game_id].status == "classic_only"
-        self.emulator_combo.model().item(self.emulator_combo.findData("desmume")).setEnabled(not classic_only)
-        self.emulator_combo.setItemText(self.emulator_combo.findData("melonds"),
-            "melonDS · partie classique, sans suivi Gen IV" if classic_only else "melonDS · suivi PCE en lecture seule")
-        for source in ("profile", "custom"):
-            self.source_combo.model().item(self.source_combo.findData(source)).setEnabled(not classic_only)
-        self.save_mode_combo.model().item(self.save_mode_combo.findData("import")).setEnabled(not classic_only)
-        self.save_mode_combo.setToolTip("Import de sauvegardes Gen IV non validé ; commencez une nouvelle aventure."
-                                       if classic_only else "")
-        if classic_only:
-            self.source_combo.setCurrentIndex(self.source_combo.findData("classic"))
-            self.emulator_combo.setCurrentIndex(self.emulator_combo.findData("melonds"))
-        self.custom_challenge = None
-        self.profile_combo.clear()
-        self.profile_combo.addItem("Choisissez un modèle compatible", None)
-        for profile in self.profiles:
-            if profile.challenge.game_id == game_id:
-                self.profile_combo.addItem(profile.name, profile.id)
-        settings = self.launch_profiles.get(game_id, {})
-        self.save_edit.clear()
-        self.save_mode_combo.setCurrentIndex(self.save_mode_combo.findData("new"))
-        self._save_mode_changed()
-        configured = bool(settings.get("rom_path") and settings.get("emulator_path"))
-        self.environment_label.setText("Environnement : configuration enregistrée pour ce jeu ; vérification avant lancement."
-                                       if configured else "Environnement : à préparer dans Installation & Diagnostic avant le lancement.")
-        self._installation_summary()
-        self._loading = False
-        self._source_changed()
-
-    def set_detection_state(self, report, *, select_ready=False):
-        self.installation_states = deepcopy(report.get("game_states", {}))
-        for game_id, state in self.installation_states.items():
-            if state.get("profile"):
-                self.launch_profiles[game_id] = deepcopy(state["profile"])
-        if select_ready:
-            ready = next((game_id for game_id, state in self.installation_states.items()
-                          if state.get("status") == "ready"), None)
-            if ready is not None:
-                self.game_combo.setCurrentIndex(self.game_combo.findData(ready))
-        self._installation_summary()
-
-    def _installation_summary(self):
-        state = self.installation_states.get(self.game_combo.currentData())
-        if state is not None:
-            self.environment_label.setText("Installation · " +
-                INSTALLATION_LABELS.get(state.get("status"), "À vérifier") + "\n" + state.get("message", ""))
-        # Discovery offers a source for an explicit import. It must never turn a
-        # new adventure into a continuation of the user's existing game.
-        self._save_mode_changed()
-
-    def _configured_save(self):
-        game_id = self.game_combo.currentData()
-        return (self.launch_profiles.get(game_id, {}).get("save_path") or
-                self.installation_states.get(game_id, {}).get("save_path") or "")
-
-    def _save_mode_changed(self):
-        importing = self.save_mode_combo.currentData() == "import"
-        if not importing:
-            self.save_edit.clear()
-        self.form.setRowVisible(self.save_row, importing)
-        configured_save = self._configured_save()
-        self.form.setRowVisible(self.configured_save_button, importing and bool(configured_save))
-        self.configured_save_button.setToolTip(configured_save)
-
-    def _profile_changed(self):
-        if self._loading:
-            return
-        if self.profile_combo.currentData() is not None:
-            with QSignalBlocker(self.source_combo):
-                self.source_combo.setCurrentIndex(self.source_combo.findData("profile"))
-        self._source_changed()
-
-    def _source_changed(self):
-        if self._loading:
-            return
-        source = self.source_combo.currentData()
-        selected = next((item for item in self.profiles if item.id == self.profile_combo.currentData()), None) if source == "profile" else None
-        self.form.setRowVisible(self.profile_combo, source == "profile")
-        self.form.setRowVisible(self.configure_button, source == "custom")
-        names = [self.catalog.rules[key].name if key in self.catalog.rules else key
-                 for key in selected.challenge.active_rules] if selected else []
-        if source == "custom":
-            if self.custom_challenge is not None:
-                challenge = Challenge.from_dict(self.custom_challenge)
-                names = [self.catalog.rules[key].name if key in self.catalog.rules else key for key in challenge.active_rules]
-                self.rules_label.setText("Challenge personnalisé · " + str(len(names)) + " règle(s)\n" +
-                                        (" · ".join(names) or "Aucune règle active") + f"\nSeed : {challenge.seed}")
-                self.rules_label.setToolTip(challenge_summary(challenge, self.catalog))
-                self.configure_button.setText("Modifier les règles…")
-            else:
-                self.rules_label.setText("Configurez les règles, le preset et la seed pour cette partie, sans enregistrer de modèle.")
-                self.rules_label.setToolTip("")
-                self.configure_button.setText("Configurer les règles…")
-        elif source == "profile":
-            self.rules_label.setText(f"Modèle : {selected.name}\nRègles : " + (" · ".join(names) or "aucune règle") +
-                                    "\nCes règles seront figées dans la partie." if selected else
-                                    "Sélectionnez un modèle pour copier ses règles dans cette partie. Les modèles se gèrent depuis Mes parties.")
-            self.rules_label.setToolTip(challenge_summary(selected.challenge, self.catalog) if selected else "")
-        else:
-            game = self.catalog.games[self.game_combo.currentData()]
-            self.rules_label.setText(game.compatibility_summary if game.status == "classic_only" else
-                                    "Classique : 0 règle active. Temps, équipe, zone et événements restent disponibles.")
-            self.rules_label.setToolTip("")
-        if not self.name_edit.isModified():
-            suffix = {"classic": "Classique", "profile": "Partie", "custom": "Challenge"}[source]
-            self.name_edit.setText(selected.name if selected else self.game_combo.currentText() + " — " + suffix)
-
-    def _configure_custom(self):
-        dialog = RunChallengeDialog(self.catalog, self.game_combo.currentData(), self, challenge=self.custom_challenge, base_dir=self.base_dir)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.set_custom_challenge(dialog.configuration())
-
-    def set_custom_challenge(self, data):
-        challenge = Challenge.from_dict(data)
-        errors = ChallengeEngine(self.catalog).validate(challenge)
-        if challenge.game_id != self.game_combo.currentData():
-            errors.append("Le challenge ne correspond pas au jeu de la partie.")
-        if errors:
-            raise ValueError("\n".join(errors))
-        self.custom_challenge = challenge.to_dict()
-        self.source_combo.setCurrentIndex(self.source_combo.findData("custom"))
-        self._source_changed()
-
-    def _use_configured_save(self):
-        if self.save_mode_combo.currentData() == "import":
-            self.save_edit.setText(self._configured_save())
-
-    def _browse_save(self):
-        pattern = "Sauvegardes Pokémon (*.dsv *.sav)" if self.emulator_combo.currentData() == "melonds" else "Sauvegardes DeSmuME (*.dsv)"
-        path, _ = QFileDialog.getOpenFileName(self, "Copier une sauvegarde existante dans la nouvelle partie", self.save_edit.text(), pattern)
-        if path:
-            self.save_edit.setText(path)
-
-    def selection(self):
-        game_id = self.game_combo.currentData()
-        if self.catalog.games[game_id].status == "classic_only" and (
-                self.source_combo.currentData() != "classic" or self.emulator_combo.currentData() != "melonds" or
-                self.save_mode_combo.currentData() != "new"):
-            raise ValueError("Gen IV : choisissez une nouvelle aventure classique avec melonDS, sans import de sauvegarde.")
-        launch = deepcopy(self.launch_profiles.get(game_id))
-        if self.emulator_combo.currentData() == "melonds":
-            if self.melonds_executable is None:
-                raise ValueError("Le composant melonDS PCE vérifié est indisponible.")
-            launch = launch or {}
-            launch.update(emulator_kind="melonds", emulator_path=str(self.melonds_executable),
-                          ini_path="", apply_settings=False, lua_connection="manual")
-        elif launch is not None and launch.get("emulator_kind") == "melonds":
-            # A new DeSmuME adventure must rediscover its own executable/INI.
-            # Keep the stored native profile intact and never reuse its paths.
-            launch.update(emulator_kind="desmume", emulator_path="", ini_path="",
-                          apply_settings=False, lua_connection="ask")
-        save_mode = self.save_mode_combo.currentData()
-        save = (self.save_edit.text().strip() or None) if save_mode == "import" else None
-        if launch is not None:
-            launch["save_path"] = save or ""
-        source = self.source_combo.currentData()
-        return {"name": self.name_edit.text().strip(), "game_id": game_id,
-                "source": source, "profile_id": self.profile_combo.currentData() if source == "profile" else None,
-                "challenge": deepcopy(self.custom_challenge) if source == "custom" else None,
-                "save_mode": save_mode, "save_path": save,
-                "launch_profile": launch}
-
-    def accept(self):
-        try:
-            values = self.selection()
-        except ValueError as exc:
-            self.error_label.setText(str(exc))
-            self.error_label.show()
-            return
-        if not values["name"] or not values["game_id"]:
-            self.error_label.setText("Choisissez un jeu et donnez un nom à cette partie.")
-            self.error_label.show()
-            return
-        if "\0" in self.save_edit.text():
-            self.error_label.setText("Le chemin de sauvegarde est invalide.")
-            self.error_label.show()
-            return
-        if values["source"] == "profile" and not values["profile_id"]:
-            self.error_label.setText("Sélectionnez un modèle existant ou choisissez une autre configuration.")
-            self.error_label.show()
-            return
-        if values["source"] == "custom" and values["challenge"] is None:
-            self.error_label.setText("Configurez les règles avant de créer cette partie.")
-            self.error_label.show()
-            return
-        selected_profile = next((item for item in self.profiles if item.id == values["profile_id"]), None)
-        configuration = (selected_profile.challenge.to_dict() if selected_profile is not None else
-                         values["challenge"] if values["source"] == "custom" else None)
-        if configuration is not None and ("randomizer" in configuration["active_rules"] or
-                                         configuration.get("settings", {}).get("rom_transformation") is not None):
-            try:
-                randomizer = transformation_options(configuration)
-                if randomizer is None:
-                    raise ValueError("Configurez les catégories Randomizer dans le challenge avant de créer cette partie.")
-                if values["save_mode"] != "new":
-                    raise ValueError("La transformation nécessite une nouvelle aventure sans ancienne sauvegarde.")
-            except ValueError as exc:
-                self.error_label.setText(str(exc))
-                self.error_label.show()
-                return
-            patch_notice = ""
-            if randomizer.shiny_denominator is not None:
-                rate = "100 %" if randomizer.shiny_denominator == 1 else f"1/{randomizer.shiny_denominator}"
-                patch_notice = f"Patch terrain : {rate}. {SHINY_SCOPE}\n\n"
-            if QMessageBox.question(self, "Créer une ROM dédiée",
-                    "Créer une ROM transformée pour cette nouvelle aventure lors de sa préparation ?\n\n"
-                    f"Seed : {configuration['seed']}\nCatégories randomisées : {len(randomizer.categories)}\n\n"
-                    + patch_notice +
-                    "La ROM source restera intacte. Cette aventure utilisera sa propre ROM et ses propres sauvegardes. "
-                    "La validation complète en jeu reste nécessaire.",
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
-                return
-        if values["save_mode"] == "import":
-            path = Path(values["save_path"]) if values["save_path"] else None
-            suffixes = {".dsv", ".sav"} if self.emulator_combo.currentData() == "melonds" else {".dsv"}
-            if path is None or path.suffix.lower() not in suffixes or not path.is_file():
-                formats = ".dsv ou .sav" if self.emulator_combo.currentData() == "melonds" else ".dsv"
-                self.error_label.setText(f"Choisissez un fichier {formats} existant, ou démarrez une nouvelle aventure.")
-                self.error_label.show()
-                return
-            if QMessageBox.question(
-                    self, "Confirmer l'import de sauvegarde",
-                    "Copier cette sauvegarde dans le dossier indépendant de la nouvelle partie ?\n\n"
-                    f"Source : {path.resolve()}\n\n"
-                    "Le fichier d'origine sera conservé. Cette partie utilisera uniquement sa propre copie.",
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
-                return
-        super().accept()
 
 
 class ManualRunEventDialog(QDialog):
@@ -754,10 +380,6 @@ class RunDetailsDialog(QDialog):
         button = QPushButton("Ouvrir le gestionnaire de sauvegardes")
         button.clicked.connect(lambda: self.saves_requested.emit(self.run_id))
         box.addWidget(button)
-        self.isolate_button = QPushButton("Préparer des copies indépendantes…")
-        self.isolate_button.setToolTip("Associer les anciens fichiers à cette partie sans modifier les originaux.")
-        self.isolate_button.clicked.connect(lambda: self.action_requested.emit(self.run_id, "isolate", {}))
-        box.addWidget(self.isolate_button)
         self.melonds_button = QPushButton("Copier cette aventure vers melonDS…")
         self.melonds_button.clicked.connect(lambda: self.action_requested.emit(self.run_id, "melonds", {}))
         box.addWidget(self.melonds_button)
@@ -772,7 +394,6 @@ class RunDetailsDialog(QDialog):
             self.error_label.show()
             self.resume_button.setEnabled(False)
             self.delete_button.setEnabled(False)
-            self.isolate_button.setEnabled(False)
             self.melonds_button.setEnabled(False)
             self.designation_button.setEnabled(False)
 
@@ -807,7 +428,6 @@ class RunDetailsDialog(QDialog):
                                           if transformation is None else "Consultation sans modification de la ROM ou de la sauvegarde.")
         self.error_label.hide()
         self.delete_button.setEnabled(True)
-        self.isolate_button.setEnabled(True)
         self.melonds_button.setVisible((run.launch_profile or {}).get("emulator_kind", "desmume") == "desmume")
         self.rule_event_button.setVisible(bool(MANUAL_RULES.intersection(run.active_rules)))
         self.title_label.setText(run.name)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Included at the end of Window.cpp; uses the same native actions as its menus.
 #include "PCECommands.h"
+#include "PCEDisplay.h"
 #include <QCryptographicHash>
 #include <memory>
 
@@ -13,7 +14,18 @@ void MainWindow::startPCECommands() {
     // Pin the first active cartridge. Changing cartridge requires a new PCE session.
     struct Identity { const melonDS::NDSCart::CartCommon* cart = nullptr; QString hash; std::string name; unsigned long long generation = 0; QString states; bool pulseStarted = false; };
     auto identity = std::make_shared<Identity>();
-    connect(timer, &QTimer::timeout, this, [this, mailbox, identity]() {
+#ifdef _WIN32
+    bool validParent = false;
+    const auto parentPID = qEnvironmentVariable("PCE_PARENT_PID").toUInt(&validParent);
+    auto parent = std::shared_ptr<void>(PCEDisplay::Embedded() && validParent && parentPID
+        ? OpenProcess(SYNCHRONIZE, FALSE, parentPID) : nullptr, [](void* handle) { if (handle) CloseHandle(handle); });
+#else
+    auto parent = std::shared_ptr<void>();
+#endif
+    connect(timer, &QTimer::timeout, this, [this, mailbox, identity, parent]() {
+#ifdef _WIN32
+        if (parent && WaitForSingleObject(parent.get(), 0) == WAIT_OBJECT_0) { close(); QCoreApplication::quit(); return; }
+#endif
         // closeEvent clears the instance after deleting its EmuThread. Never
         // dereference the cached thread while a closed window awaits deletion.
         if (!emuInstance || !emuThread || !mailbox->enabled() || !emuThread->emuIsActive()) return;
@@ -34,7 +46,8 @@ void MainWindow::startPCECommands() {
             keyboard[emuInstance->buttonNames[i]] = localCfg.GetInt(std::string("Keyboard.") + emuInstance->buttonNames[i]);
         QJsonObject status {{"rom_sha256", identity->hash}, {"available", sameCart},
             {"state_directory", identity->states}, {"keyboard", keyboard}, {"screen_layout", windowCfg.GetInt("ScreenLayout")},
-            {"capabilities", QJsonArray {"speed", "save_state", "load_state", "input_settings", "video_settings", "screen_layout", "input_pulse"}}};
+            {"display", PCEDisplay::Embedded() ? "windows-framebuffer-v1" : "external"},
+            {"capabilities", QJsonArray {"speed", "save_state", "load_state", "input_settings", "video_settings", "screen_layout", "input_pulse", "close"}}};
         mailbox->poll(status, [this, sameCart, identity](QString command, QJsonObject args) -> QJsonObject {
             auto failure = [](const char* reason) { return QJsonObject {{"ok", false}, {"error", reason}}; };
             auto success = []() { return QJsonObject {{"ok", true}, {"error", QJsonValue()}}; };
@@ -83,7 +96,13 @@ void MainWindow::startPCECommands() {
                 if (!args.isEmpty()) return failure("invalid_parameters");
                 if (command == "input_settings") onOpenInputConfig();
                 else onOpenVideoSettings();
-                raise(); activateWindow();
+                if (!PCEDisplay::Embedded()) { raise(); activateWindow(); }
+                return success();
+            }
+            if (command == "close") {
+                if (!args.isEmpty()) return failure("invalid_parameters");
+                // Deliver the result first. Deletion inside poll would invalidate this callback.
+                QTimer::singleShot(0, this, [this]() { close(); if (PCEDisplay::Embedded()) QCoreApplication::quit(); });
                 return success();
             }
             if (command == "screen_layout") {

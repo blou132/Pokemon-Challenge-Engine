@@ -4,17 +4,14 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtWidgets import QDialog, QMessageBox
 
 from app.core.challenge_engine import ChallengeEngine
 from app.core.run_manager import RunManager
-from app.services.game_mode_config import launch_defaults
-from app.services.config_service import AppConfig
+from app.services.rom_library_service import RomLibraryService
 from app.services.run_controller import RunController, _RunWorker
 from app.services.run_launch_service import RunLaunchService
 from app.services.run_tracking_service import RunTrackingService
 from app.ui.main_window import MainWindow
-from app.ui.run_dialogs import NewRunDialog
 from test_run_integration import create, qt_app, until
 
 
@@ -23,14 +20,40 @@ def preparation(service, run):
             "rom_fingerprint": None, "health": {"ready": False, "issues": ["Synthetic environment"]}}
 
 
-def dialog_choice(window, monkeypatch, *, name="Blanc Classique", source="classic", profile=None, challenge=None):
-    values = {"name": name, "game_id": "white", "source": source,
-              "profile_id": profile.id if profile else None, "challenge": challenge.to_dict() if challenge else None,
-              "save_path": "", "launch_profile": launch_defaults("white", AppConfig(), window.base_dir)}
-    monkeypatch.setattr(NewRunDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
-    monkeypatch.setattr(NewRunDialog, "selection", lambda self: deepcopy(values))
-    monkeypatch.setattr(RunLaunchService, "prepare", preparation)
-    return values
+def make_window(catalog, base):
+    return MainWindow(catalog, base, library_service=RomLibraryService(base / "library"))
+
+
+def ensure_synthetic_library(window):
+    from synthetic_roms import rom_bytes
+    library = window.setup_service().library
+    if not any(entry.game_id == "white" for entry in library.list_entries()):
+        source = library.root.parent / "synthetic-creation.nds"
+        source.write_bytes(rom_bytes())
+        library.import_source(source)
+
+
+def create_from_page(window, app, monkeypatch, *, name="Blanc Classique", profile=None, configure=True):
+    """Exercise the real asynchronous creation service with synthetic preflight only."""
+    ensure_synthetic_library(window)
+    previous = {run.run_id for run in window.runs.list_runs()}
+    if configure:
+        assert window.new_run(profile, game_id="white") is None
+    assert window.pages.currentWidget() is window.new_run_page
+    window.new_run_page.name_edit.setText(name)
+    window.new_run_page.name_edit.setModified(True)
+
+    def ready(service, run):
+        return preparation(service, run) | {"health": {"ready": True, "issues": []}}
+
+    with monkeypatch.context() as creation:
+        creation.setattr("app.services.melonds_runtime.find_installation", lambda *args: None)
+        creation.setattr(RunLaunchService, "prepare", ready)
+        window.new_run_page.create_button.click()
+        until(app, lambda: not window.create_prepare.is_busy
+              and window.pages.currentWidget() is window.runs_page)
+    created, = [run for run in window.runs.list_runs() if run.run_id not in previous]
+    return created
 
 
 def selected(window, run_id):
@@ -41,7 +64,8 @@ def selected(window, run_id):
 
 
 def finish(window, app):
-    until(app, lambda: not window.run_prepare.is_busy and not window.run_controller.activation_pending)
+    until(app, lambda: not window.run_prepare.is_busy and not window.create_prepare.is_busy
+          and not window.run_controller.activation_pending)
     if window._run_mismatch_dialog is not None:
         window._run_mismatch_dialog.close()
     window.close()
@@ -49,39 +73,37 @@ def finish(window, app):
 
 
 def test_zero_to_one_created_card_visible_without_manual_refresh(qt_app, tmp_path, catalog, monkeypatch):
-    window = MainWindow(catalog, tmp_path)
+    window = make_window(catalog, tmp_path)
     window.navigate(6)
-    dialog_choice(window, monkeypatch)
     try:
         assert window.runs_page.visible_run_ids == []
-        run = window.new_run()
+        run = create_from_page(window, qt_app, monkeypatch)
         assert window.runs_page.visible_run_ids == [run.run_id]
         assert window.runs_page.highlighted_run_id == run.run_id
         assert "1 partie" in window.runs_page.summary.text() and "1 enregistrée" in window.runs_page.summary.text()
         assert window.runs_page.creation_feedback.text() == "Partie créée"
-        assert window.game_mode_window is None  # no opening before the acknowledgement
-        until(qt_app, lambda: selected(window, run.run_id))
-        assert window.runs.active_id == run.run_id
+        assert window.game_mode_window is None
+        assert window.runs.active_id is None and window.run_controller.active_run is None
+        assert window._requested_run_id is None
     finally:
         finish(window, qt_app)
 
 
 def test_creation_clears_only_filters_that_would_hide_new_card(qt_app, tmp_path, catalog, monkeypatch):
-    window = MainWindow(catalog, tmp_path)
+    window = make_window(catalog, tmp_path)
     window.navigate(6)
     window.runs_page.search_edit.setText("No matching adventure")
     window.runs_page.status_combo.setCurrentIndex(window.runs_page.status_combo.findData("archived"))
-    dialog_choice(window, monkeypatch)
     try:
-        run = window.new_run()
+        run = create_from_page(window, qt_app, monkeypatch)
         assert run.run_id in window.runs_page.visible_run_ids
         assert window.runs_page.cards[0].highlighted
     finally:
         finish(window, qt_app)
 
 
-def test_run_a_to_new_b_binds_before_existing_game_window_is_shown(qt_app, tmp_path, catalog, monkeypatch):
-    window = MainWindow(catalog, tmp_path)
+def test_creation_keeps_a_selected_until_play_b_binds_the_integrated_workspace(qt_app, tmp_path, catalog, monkeypatch):
+    window = make_window(catalog, tmp_path)
     first = create(window.runs, tmp_path, catalog, "A")
     monkeypatch.setattr(RunLaunchService, "prepare", preparation)
     try:
@@ -91,13 +113,14 @@ def test_run_a_to_new_b_binds_before_existing_game_window_is_shown(qt_app, tmp_p
         window._run_action(first.run_id, "add_note", {"text": "Only in A"})
         until(qt_app, lambda: bool(window.run_controller.active_run.notes))
         mode = window.game_mode_window
-        shown = []
-        original_show = mode.show
-        monkeypatch.setattr(mode, "show", lambda: (shown.append(mode.persistent_run.run_id), original_show()))
-        dialog_choice(window, monkeypatch, name="B")
-        second = window.new_run()
+        second = create_from_page(window, qt_app, monkeypatch, name="B")
+        assert selected(window, first.run_id)
+        assert window.runs.active_id == first.run_id
+        assert window.pages.currentWidget() is window.runs_page
+        assert window._requested_run_id == first.run_id
+        window.resume_run(second.run_id)
         until(qt_app, lambda: selected(window, second.run_id))
-        assert shown and set(shown) == {second.run_id}
+        assert window.pages.currentWidget() is mode
         assert window.game_mode_window is mode
         assert window._requested_run_id == window.run_controller.requested_run_id == window.runs.active_id == second.run_id
         assert second.name == "B" and second.total_play_seconds == 0
@@ -110,21 +133,22 @@ def test_run_a_to_new_b_binds_before_existing_game_window_is_shown(qt_app, tmp_p
 
 
 def test_creating_b_while_a_runs_keeps_b_visible_and_never_opens_a_for_b(qt_app, tmp_path, catalog, monkeypatch):
-    window = MainWindow(catalog, tmp_path)
+    window = make_window(catalog, tmp_path)
     first = create(window.runs, tmp_path, catalog, "A")
     monkeypatch.setattr(RunLaunchService, "prepare", preparation)
     try:
         window.resume_run(first.run_id)
         until(qt_app, lambda: selected(window, first.run_id))
-        dialog_choice(window, monkeypatch, name="B")
         monkeypatch.setattr(window, "_session_busy", lambda: True)
-        second = window.new_run()
+        second = create_from_page(window, qt_app, monkeypatch, name="B")
         assert window.runs.active_id == first.run_id
-        assert window._requested_run_id == second.run_id
+        assert window._requested_run_id == first.run_id
         assert second.run_id in window.runs_page.visible_run_ids
         assert window.runs_page.highlighted_run_id == second.run_id
-        assert not window.game_mode_window.isVisible()
-        window.open_game_mode()
+        monkeypatch.setattr(window, "_offer_session_switch", lambda run_id: None)
+        window.resume_run(second.run_id)
+        assert window._requested_run_id == second.run_id
+        window.open_game_mode(second.run_id)
         assert not window.game_mode_window.isVisible()
         assert window._run_mismatch_dialog.text() == "La partie active ne correspond pas à celle demandée."
         assert {button.text() for button in window._run_mismatch_dialog.buttons()} == {"Réessayer", "Retour à Mes parties"}
@@ -133,25 +157,21 @@ def test_creating_b_while_a_runs_keeps_b_visible_and_never_opens_a_for_b(qt_app,
         finish(window, qt_app)
 
 
-def test_multiple_sources_get_independent_ids_and_exact_custom_snapshot(qt_app, tmp_path, catalog, monkeypatch):
-    window = MainWindow(catalog, tmp_path)
+def test_classic_and_reused_custom_models_get_independent_ids_and_frozen_rules(qt_app, tmp_path, catalog, monkeypatch):
+    window = make_window(catalog, tmp_path)
     states = {key: "required" if key in {"nuzlocke", "permanent_death"} else "forbidden" for key in catalog.rules}
     challenge = ChallengeEngine(catalog).generate("white", "custom", states, 0, 123)
     profile = window.profiles.create("Shared configuration", challenge)
     runs = []
     try:
-        for name, source in (("A", "classic"), ("B", "profile"), ("C", "custom")):
-            dialog_choice(window, monkeypatch, name=name, source=source,
-                          profile=profile if source == "profile" else None,
-                          challenge=challenge if source == "custom" else None)
-            run = window.new_run()
+        for name, source in (("A", None), ("B", profile), ("C", profile)):
+            run = create_from_page(window, qt_app, monkeypatch, name=name, profile=source)
             runs.append(run)
-            until(qt_app, lambda: selected(window, run.run_id))
-            assert window.runs.active_id == run.run_id
+            assert window.runs.active_id is None and window.game_mode_window is None
         assert len({run.run_id for run in runs}) == 3
         assert runs[0].active_rules == ()
         assert runs[1].profile_id == profile.id
-        assert runs[2].profile_id is None and runs[2].rules_snapshot == challenge.to_dict()
+        assert runs[2].profile_id == profile.id and runs[2].rules_snapshot == challenge.to_dict()
         assert set(runs[2].active_rules) == {"nuzlocke", "permanent_death"}
         profile.challenge.active_rules.clear()
         window.profiles.save(profile)
@@ -161,22 +181,25 @@ def test_multiple_sources_get_independent_ids_and_exact_custom_snapshot(qt_app, 
 
 
 def test_create_failure_never_opens_game_mode(qt_app, tmp_path, catalog, monkeypatch):
-    window = MainWindow(catalog, tmp_path)
-    dialog_choice(window, monkeypatch)
-    warnings = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[1:]))
+    window = make_window(catalog, tmp_path)
+    ensure_synthetic_library(window)
+    monkeypatch.setattr("app.services.melonds_runtime.find_installation", lambda *args: None)
     monkeypatch.setattr(window.runs, "create", lambda *args, **kwargs: (_ for _ in ()).throw(PermissionError("Synthetic denied")))
     try:
-        assert window.new_run() is None
+        assert window.new_run(game_id="white") is None
+        window.new_run_page.create_button.click()
+        until(qt_app, lambda: not window.create_prepare.is_busy and bool(window.new_run_page.error_label.text()))
         assert window.game_mode_window is None and window.runs.list_runs() == []
-        assert warnings[0][0] == "Partie non créée"
+        assert "Synthetic denied" in window.new_run_page.error_label.text()
+        assert window.pages.currentWidget() is window.new_run_page
+        assert window.runs.active_id is None
     finally:
         finish(window, qt_app)
 
 
 def test_reopening_restores_b_selection_without_new_run_or_automatic_window(qt_app, tmp_path, catalog, monkeypatch):
     monkeypatch.setattr(RunLaunchService, "prepare", preparation)
-    first_window = MainWindow(catalog, tmp_path)
+    first_window = make_window(catalog, tmp_path)
     try:
         first = create(first_window.runs, tmp_path, catalog, "A")
         second = create(first_window.runs, tmp_path, catalog, "B")
@@ -184,7 +207,7 @@ def test_reopening_restores_b_selection_without_new_run_or_automatic_window(qt_a
         until(qt_app, lambda: selected(first_window, second.run_id))
     finally:
         finish(first_window, qt_app)
-    reopened = MainWindow(catalog, tmp_path)
+    reopened = make_window(catalog, tmp_path)
     try:
         until(qt_app, lambda: reopened.run_controller.active_run is not None)
         assert reopened._requested_run_id == reopened.run_controller.active_run.run_id == second.run_id
@@ -262,7 +285,7 @@ def test_pointer_write_failure_does_not_acknowledge_or_show_new_run(qt_app, tmp_
 
 
 def test_changed_active_json_blocks_mode_opening(qt_app, tmp_path, catalog, monkeypatch):
-    window = MainWindow(catalog, tmp_path)
+    window = make_window(catalog, tmp_path)
     monkeypatch.setattr(RunLaunchService, "prepare", preparation)
     first, second = create(window.runs, tmp_path, catalog, "A"), create(window.runs, tmp_path, catalog, "B")
     try:
@@ -296,7 +319,7 @@ def test_pending_candidate_never_observes_before_commit_and_can_cancel(tmp_path,
 
 
 def test_preflight_latest_request_wins_and_old_reference_ack_cannot_launch(qt_app, tmp_path, catalog, monkeypatch):
-    window = MainWindow(catalog, tmp_path)
+    window = make_window(catalog, tmp_path)
     first, second = create(window.runs, tmp_path, catalog, "A"), create(window.runs, tmp_path, catalog, "B")
     queued = []
     runner = SimpleNamespace(is_busy=False)

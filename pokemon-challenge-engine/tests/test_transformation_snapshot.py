@@ -106,7 +106,7 @@ def test_provider_reuses_snapshot_until_an_artifact_changes(randomizer, artifact
     first = provider.for_run(run)
     assert isinstance(first, TransformationSnapshot)
     assert provider.for_run(deepcopy(run)) is first
-    target = env.manager.root / run.run_id / "play" / "transformation" / artifact
+    target = env.service.directory(run) / "transformation" / artifact
     target.write_bytes(target.read_bytes() + b" ")
     with pytest.raises(ValueError):
         provider.for_run(run)

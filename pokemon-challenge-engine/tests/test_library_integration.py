@@ -19,7 +19,7 @@ from app.services.rom_library_service import RomLibraryService
 from app.services.run_deletion_service import RunDeletionService
 from app.services.run_isolation_service import RunIsolationService
 from app.services.run_launch_service import RunLaunchService
-from test_auto_discovery import rom_bytes
+from synthetic_roms import rom_bytes
 from test_melonds_run import component
 from test_rom_transformation import transformation
 from test_run_randomizer_isolation import challenge
@@ -141,6 +141,26 @@ def test_snapshot_uses_pinned_master_instead_of_stale_legacy_rom(integrated, tmp
     assert options["rom_path"] == str(foreign)
 
 
+@pytest.mark.parametrize("stale_path", [False, True])
+def test_empty_library_refuses_new_snapshot_without_external_fallback(tmp_path, catalog, monkeypatch, stale_path):
+    library = RomLibraryService(tmp_path / "empty-library")
+    base = tmp_path / "data"
+    setup = LibrarySetupService(base, AppConfig(), library, catalog)
+    launcher = RunLaunchService(base, AppConfig(), setup=setup)
+    original = tmp_path / "historical.nds"
+    original.write_bytes(rom_bytes())
+    before = original.read_bytes(), original.stat().st_mtime_ns
+    options = {"emulator_kind": "melonds", "emulator_path": "synthetic.exe",
+               "rom_path": str(original) if stale_path else ""}
+    saved_options = deepcopy(options)
+    with pytest.raises(ValueError, match="bibliothèque"):
+        launcher.snapshot("white", options)
+    assert options == saved_options
+    assert (original.read_bytes(), original.stat().st_mtime_ns) == before
+    assert not library.manifest_path.exists()
+    assert not (base / "runs").exists()
+
+
 def test_cached_library_reloads_launch_preferences_without_rehashing_masters(integrated, monkeypatch):
     env = integrated
     store = GameModeConfigStore(env.base, AppConfig())
@@ -163,7 +183,7 @@ def test_cached_library_refuses_corrupt_preferences_without_overwriting_them(int
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b'{corrupt preference data')
     before = path.read_bytes(), path.stat().st_mtime_ns
-    with pytest.raises(ValueError, match='préférences Mode Jeu sont illisibles'):
+    with pytest.raises(ValueError, match='préférences sont illisibles'):
         env.setup.automatic_setup()
     assert (path.read_bytes(), path.stat().st_mtime_ns) == before
 

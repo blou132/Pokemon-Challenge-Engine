@@ -5,14 +5,44 @@ Chaque lecture mémoire devra être vérifiée pour le jeu, la région et la ré
 
 ## Situation actuelle
 
-L'intégration courante se poursuit sur `feat/melonds-integration` :
-Randomizer configurable, starters Monotype calculés sur la ROM dérivée,
-passerelle native melonDS et distribution Windows `onedir`. L'application est
-identifiée **0.5.0 en validation**. La migration et la sauvegarde/reprise réelles
-sur Blanc FR rev0 sont vérifiées ; les preuves et limites sont détaillées dans
-le [rapport d'intégration](v0.5-melonds-validation.md).
-Aucun taux shiny personnalisé ni contrôle de combat sans source fiable n'est
-annoncé comme disponible. Les étapes ci-dessous conservent leur historique.
+La refonte se poursuit sur `feat/melonds-integration`, avec l'application
+**0.5.0 en validation** et melonDS comme unique émulateur. Les cinq rubriques sont
+**Accueil**, **Mes parties**, **Challenges**, **Règles** et **Paramètres**.
+L'Accueil fixe le jeu ; la création intégrée demande une configuration et un nom,
+prépare les copies, puis laisse choisir **Jouer**. Les challenges réutilisables
+sont créés et modifiés séparément des aventures et de leur progression.
+
+Les neuf jeux sont retrouvés dans la bibliothèque permanente
+`%LOCALAPPDATA%\Pokemon-Challenge-Engine\library`, commune au développement,
+à l'EXE et au mode portable. Chaque nouvelle aventure vérifie sa maîtresse et
+utilise une copie indépendante. Sources, maîtresses, manifeste, sauvegardes et
+backups restent protégés ; aucune ROM personnelle n'entre dans les publications.
+
+Les deux écrans natifs sont affichés dans PCE, avec commandes et suivi contextuel.
+Les essais du widget et leurs limites figurent dans le
+[rapport du 12 novembre 2026](melonds-display-validation-2026-11-12.md).
+Les validations antérieures de migration et reprise restent dans le
+[rapport d'intégration d'octobre](v0.5-melonds-validation.md). Ces preuves ne
+valident pas automatiquement l'EXE reconstruit après la refonte : la suite
+complète, le contrôle du ZIP et l'essai de l'EXE extrait doivent accompagner
+la nouvelle livraison. Aucune fusion dans `main` sans validation.
+
+Gen IV reste limité aux parties classiques, sans import de sauvegarde ni lecture
+d'équipe avec les structures Gen V. Son extension exige des profils mémoire,
+transformations et essais propres à chaque jeu. En Gen V, les contrôles de combat
+et captures non observables restent indisponibles. Le patch shiny expérimental
+reste limité à Blanc FR0 reconnu et au périmètre validé ; les commandes physiques
+de manette, les scénarios prolongés et les autres catégories exigent leurs essais.
+Les anciennes parties sont préservées et leur
+[migration compatible vers melonDS](melonds-migration.md) est explicite.
+
+## Historique — septembre et octobre 2026
+
+Les sections suivantes conservent les objectifs, parcours et résultats des
+versions antérieures. Leurs mentions de DeSmuME, Lua, anciens menus ou lanceurs
+ne sont pas des instructions pour la version actuelle. Ces composants ont été
+[retirés du produit](legacy-removal-2026-11-06.md) ; les formats utiles à la
+préservation des données restent pris en charge.
 
 La V0.4.1 est finalisée sur `feat/v0.4.1-run-flow-autolua` au commit
 `7a823ca58b5898d3231408ebece4deb01a5dbbdd`. La branche
@@ -39,7 +69,8 @@ restent consignés séparément dans le rapport de vérification.
 Le parcours réel Jouer avec autoload, le passage A/B et la restauration INI ont
 réussi sur copies isolées de Blanc. Les résultats et limites sont détaillés dans
 le [rapport de vérification](verification.md).
-Application actuelle `0.5.0` en validation, scripts Lua `0.5.0`, protocole `2` avec compatibilité des anciens
+Versions de référence des essais d'octobre : application `0.5.0` en validation,
+scripts Lua `0.5.0`, protocole `2` avec compatibilité des anciens
 messages v1/v2, progression historique schéma `2` et nouveau Run schéma `1`.
 La V0.4 ajoute les parties indépendantes, leur bibliothèque, les sessions durables,
 l'autosave, l'identité PID/OT, les familles et la mort permanente virtuelle.
@@ -174,23 +205,25 @@ challenge (`0.1.0`).
 Le protocole Lua (`2`), la progression historique (`schema_version: 2`) et les
 parties (`schema_version: 1`) sont versionnés séparément.
 
-## Suite du Mode Jeu
+### Objectifs historiques du Mode Jeu — octobre 2026
 
 L'autoload V0.4.1 utilise uniquement le mécanisme documenté du build DeSmuME
 reconnu. Il ne s'exécute pas à la création d'un script dans un processus déjà
 ouvert : une reconnexion exige alors de charger le nouveau script manuellement.
 L'absence de heartbeat ne ferme pas le jeu et ne se transforme pas en connexion
 validée. L'extension de ce mécanisme à d'autres builds exige des sources et des
-essais distincts. Voir [Support Lua](lua-runtime.md).
+essais distincts. Ce mécanisme a depuis été
+[retiré avec les composants historiques](legacy-removal-2026-11-06.md).
 
 Le frontend V0.3.5 ne clôt pas les lectures de combat encore manquantes de la V0.3.
 Restent à vérifier avant activation : pilotage et mesure de vitesse en direct,
 commandes manette réelles, qualité visuelle de chaque option, autres builds DeSmuME,
 scénarios multi-écrans/DPI et éventuel embedding. Les formats et limites retenus
-sont décrits dans [Réglages DeSmuME](emulator-settings.md). Aucune fusion automatique
+étaient ceux du frontend historique. Le
+[rapport de retrait](legacy-removal-2026-11-06.md) précise les protections conservées. Aucune fusion automatique
 dans `main` n'est prévue.
 
-## Profils et parties V0.4
+### Profils et parties V0.4 — parcours historique d'octobre 2026
 
 Un profil est une configuration réutilisable ; une partie copie ses règles et
 possède une progression indépendante. **Mes parties** accepte plusieurs parties

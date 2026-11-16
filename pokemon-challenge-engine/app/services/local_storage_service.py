@@ -12,8 +12,8 @@ from app.services.config_service import _invalid_constant, _strict_pairs
 
 
 class LocalStorageService:
-    LABELS = {"extracted_roms": "ROM extraites", "downloads": "Cache téléchargements",
-              "sessions": "Anciennes sessions Lua arrêtées"}
+    LABELS = {"extracted_roms": "ROM extraites",
+              "sessions": "Anciennes sessions melonDS arrêtées"}
 
     def __init__(self, base_dir: Path, journal=None):
         self.base_dir = local_path(base_dir)
@@ -72,11 +72,6 @@ class LocalStorageService:
                             entries.append((folder, [rom, manifest]))
                         except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
                             continue
-        elif kind == "downloads":
-            from app.services.trusted_download_service import LUA_ARCHIVE_SHA256, archive_is_trusted
-            archive = local_path(self.runtime / "downloads" / f"lua-{LUA_ARCHIVE_SHA256}.7z")
-            if archive_is_trusted(archive):
-                entries.append((None, [archive]))
         elif kind == "sessions":
             root = local_path(self.runtime / "bridge")
             active_name = Path(active_session).name if active_session else ""
@@ -85,22 +80,17 @@ class LocalStorageService:
                     continue
                 try:
                     files = self._children(folder)
-                    script = folder / "connect.lua"
-                    if not (folder / "stop").is_file() or not script.is_file() or script.stat().st_size > 32768:
+                    marker = folder / "melonds-session.json"
+                    if not (folder / "stop").is_file() or not marker.is_file() or marker.stat().st_size > 32768:
                         continue
-                    if not script.read_text(encoding="utf-8").startswith("-- Charger ce fichier dans DeSmuME"):
+                    identity = json.loads(marker.read_text(encoding="utf-8"), object_pairs_hook=_strict_pairs)
+                    if identity.get("session_id") != folder.name or identity.get("emulator") != "melonds":
                         continue
-                    # Never discard an unacknowledged observation, even in a stopped session.
-                    if any(path.name.startswith("observation-") for path in files):
-                        continue
-                    config = folder / "config.lua"
-                    if config.exists() and (config.stat().st_size > 262144 or not config.read_text(encoding="utf-8").startswith(
-                            "-- Configuration locale générée ; ne pas versionner.")):
-                        continue
-                    allowed = re.compile(r"(?:connect\.lua|config\.lua|stop|ack\.txt|sequence\.txt|pending-index\.txt|pending-\d+\.txt|snapshot-\d+\.json)")
+                    # Preserve unacknowledged observations and every unfamiliar file.
+                    allowed = re.compile(r"(?:melonds-session\.json|stop|ack\.txt|sequence\.txt|pending-index\.txt|pending-\d+\.txt|snapshot-\d+\.json)")
                     if all(path.is_file() and allowed.fullmatch(path.name) for path in files):
                         entries.append((folder, files))
-                except (OSError, ValueError):
+                except (OSError, ValueError, AttributeError):
                     # An unreadable or concurrently edited script is not a recognised
                     # disposable session; leave the complete directory untouched.
                     continue

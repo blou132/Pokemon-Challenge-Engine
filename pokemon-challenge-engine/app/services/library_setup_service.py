@@ -3,20 +3,68 @@
 from copy import deepcopy
 from pathlib import Path
 import re
+import threading
 
-from app.services.auto_setup_service import AutoSetupService
+from app.services.game_mode_config import GameModeConfigStore
+from app.services.setup_state import SetupStateStore
 from app.services.discovery_safety import file_signature
 
 
-class LibrarySetupService(AutoSetupService):
+class LibrarySetupService:
     def __init__(self, base_dir, config, library, catalog, *, source_directories=()):
-        super().__init__(base_dir, config)
+        self.base_dir = Path(base_dir).resolve()
+        self.legacy = config
+        self.cache_root = self.base_dir / "runtime" / "extracted-roms"
+        self.store = SetupStateStore(self.base_dir)
+        self._lock = threading.RLock()
         self.library = library
         self.catalog = catalog
         self.source_directories = tuple(Path(path) for path in source_directories)
         self._library_report = None
         self._library_signature = None
         self._bootstrap_done = False
+
+    @property
+    def first_run_done(self):
+        try:
+            return self.store.load()["first_run_done"]
+        except (ValueError, OSError):
+            return False
+
+    def complete_first_run(self):
+        with self._lock:
+            state = self.store.load()
+            state["first_run_done"] = True
+            self.store.save(state)
+
+    def is_configured(self, game_id):
+        return source_reference(self.library, game_id) is not None
+
+    def _preferences(self):
+        store = GameModeConfigStore(self.base_dir, self.legacy)
+        values = store.load()
+        if store.warnings:
+            raise ValueError("Les préférences sont illisibles ; les choix existants sont conservés.")
+        return store, values
+
+    def apply_manual_config(self, previous, current):
+        self.legacy = current
+
+    def prepare_play(self, game_id):
+        report = self.automatic_setup(game_id=game_id)
+        state = report["game_states"].get(game_id, {})
+        if state.get("status") != "ready":
+            raise ValueError(state.get("message", "Jeu indisponible dans la bibliothèque."))
+        return {"game_id": game_id, "profile": report["launch_profiles"][game_id],
+                "health": {"ready": True, "launch_ready": True, "issues": []}}
+
+    def storage_summary(self):
+        from app.services.local_storage_service import LocalStorageService
+        return LocalStorageService(self.base_dir).summary()
+
+    def cleanup(self, kind, confirmed=False, active_session=""):
+        from app.services.local_storage_service import LocalStorageService
+        return LocalStorageService(self.base_dir).cleanup(kind, confirmed=confirmed, active_session=active_session)
 
     @staticmethod
     def _bind_master(profile, path, emulator):
@@ -50,11 +98,6 @@ class LibrarySetupService(AutoSetupService):
                             break
                     entries = self.library.list_entries()
                 self._bootstrap_done = True
-            if not entries:
-                from app.core.game_detector import GEN4_GAME_IDS
-                if game_id in GEN4_GAME_IDS:
-                    raise ValueError('Importez ce jeu dans Paramètres → Bibliothèque de jeux avant de créer une aventure.')
-                return super().automatic_setup(force=force, game_id=game_id)
             # Preferences are small and can change independently of the master
             # inventory. Re-read them even on a library cache hit, and preserve
             # the existing refusal of corrupt configuration instead of silently

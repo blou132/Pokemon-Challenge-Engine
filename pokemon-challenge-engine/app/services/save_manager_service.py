@@ -321,7 +321,7 @@ class SaveManagerService:
         if confirmed is not True:
             raise SaveManagerError("La restauration exige une confirmation explicite.")
         if emulator_running is not False:
-            raise SaveManagerError("Fermez DeSmuME avant de restaurer une sauvegarde.")
+            raise SaveManagerError("Fermez l’émulateur avant de restaurer une sauvegarde.")
         if type(retention) is not int or not 1 <= retention <= 10000:
             raise SaveManagerError("Rétention invalide.")
         target = _path(target_path)

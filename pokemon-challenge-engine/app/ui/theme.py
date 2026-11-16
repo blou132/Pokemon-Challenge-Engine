@@ -1,5 +1,7 @@
 """Identité visuelle commune : contrastes doux et contrôles lisibles."""
 
+from pathlib import Path
+
 STYLESHEET = """
 QWidget { color: #e9ecf5; font-family: 'Segoe UI'; font-size: 13px; }
 QMainWindow, QDialog, QWidget#page { background: #0d111b; }
@@ -34,12 +36,18 @@ QLineEdit:focus, QSpinBox:focus, QComboBox:focus { border-color: #9d8df6; }
 QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled { color: #778299; background: #19202e; }
 QComboBox { min-height: 21px; padding-right: 24px; }
 QComboBox::drop-down { width: 24px; border: none; }
+QComboBox::down-arrow { image: url("__PCE_DOWN_ARROW__"); width: 12px; height: 8px; }
 QComboBox QAbstractItemView { background: #20293a; selection-background-color: #4a427d; padding: 4px; }
 QSpinBox::up-button, QSpinBox::down-button { width: 18px; }
 QTableWidget, QListWidget { background: #131b29; alternate-background-color: #182132; border: 1px solid #2b364c; border-radius: 8px; gridline-color: #293247; outline: none; }
 QTableWidget::item, QListWidget::item { padding: 8px; border-bottom: 1px solid #252f41; }
 QListWidget::item:selected, QTableWidget::item:selected { background: #343453; color: #f2edff; }
 QHeaderView::section { background: #20293b; color: #b6c2da; border: none; padding: 9px; font-weight: 600; }
+QTabWidget::pane { background: #0d111b; border: 1px solid #2a3348; border-radius: 7px; top: -1px; }
+QTabBar::tab { background: #171e2d; color: #b7c1d5; border: 1px solid #2a3348; padding: 10px 15px; margin-right: 3px; border-top-left-radius: 6px; border-top-right-radius: 6px; }
+QTabBar::tab:selected { background: #2a2a47; color: #e2dbff; border-color: #62538d; }
+QTabBar::tab:hover { background: #252e43; }
+QTabBar::tab:disabled { color: #727f97; }
 QScrollArea { border: none; background: transparent; }
 QScrollBar:vertical { background: #111824; width: 10px; margin: 0; }
 QScrollBar::handle:vertical { background: #3a455f; border-radius: 5px; min-height: 28px; }
@@ -53,4 +61,4 @@ QCheckBox::indicator:checked { background: #8c7bf2; border: 2px solid #cabfff; }
 QToolTip { color: #f2f4fc; background: #2a344a; border: 1px solid #536280; padding: 7px; }
 QStatusBar { background: #121723; color: #9daac1; border-top: 1px solid #242e41; }
 QMessageBox { background: #151d2c; }
-"""
+""".replace("__PCE_DOWN_ARROW__", (Path(__file__).parent / "assets/chevron-down.svg").as_posix())

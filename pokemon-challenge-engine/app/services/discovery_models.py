@@ -7,13 +7,6 @@ from pathlib import Path
 
 
 @dataclass(frozen=True, slots=True)
-class RetroBatInstallation:
-    root: Path
-    roms_directory: Path
-    emulators_directory: Path
-
-
-@dataclass(frozen=True, slots=True)
 class GameCandidate:
     source_path: Path
     archive_member: str | None
@@ -44,13 +37,3 @@ class PreparedRom:
     rom_sha256: str
     reused: bool
     manifest_path: Path | None
-
-
-@dataclass(frozen=True, slots=True)
-class SaveCandidate:
-    path: Path
-    size: int
-    modified_at: str
-    confidence: str
-    reason: str
-    compatible: bool = True

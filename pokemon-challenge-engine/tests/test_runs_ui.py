@@ -15,8 +15,9 @@ from app.core.challenge_engine import ChallengeEngine
 from app.core.run_manager import RunManager
 from app.models.profile import Profile
 from app.models.run import history_event
-from app.ui.run_dialogs import NewRunDialog, ManualRunEventDialog, RunDetailsDialog, prompt_run_action
+from app.ui.run_dialogs import ManualRunEventDialog, RunDetailsDialog, prompt_run_action
 from app.ui.runs_page import RunsPage
+from app.ui.new_run_page import NewRunPage
 from app.ui.theme import STYLESHEET
 from app.services.save_manager_service import SaveManagerService
 
@@ -161,53 +162,51 @@ def test_archived_requires_explicit_status_change(qt_app, catalog, manager):
     close(page, qt_app)
 
 
-def test_new_classic_zero_rules_and_optional_save(qt_app, catalog):
-    dialog = NewRunDialog(catalog, [], {})
-    dialog.game_combo.setCurrentIndex(dialog.game_combo.findData("white"))
-    dialog.name_edit.setText("Blanc Classique")
-    values = dialog.selection()
-    assert values["profile_id"] is None
-    assert values["save_path"] is None
-    assert values["launch_profile"] is None
-    assert "0 règle active" in dialog.rules_label.text()
-    dialog.accept()
-    assert dialog.result() == QDialog.DialogCode.Accepted
-    close(dialog, qt_app)
+def test_new_classic_has_no_rules_or_existing_save(qt_app, catalog):
+    page = NewRunPage(catalog)
+    page.configure("white", [], {})
+    page.name_edit.setText("Blanc Classique")
+    values = page.selection()
+    assert values["profile_id"] is None and values["save_path"] is None
+    assert values["launch_profile"]["save_path"] == ""
+    spy = QSignalSpy(page.create_requested)
+    page.create_button.click()
+    assert spy.count() == 1
+    close(page, qt_app)
 
 
 def test_new_from_profile_copies_launch_configuration(qt_app, catalog):
     challenge = ChallengeEngine(catalog).generate("white", "normal", {}, 0, 42)
     profile = Profile("source", "Ma configuration", challenge)
-    launch = {"white": {"game_id": "white", "rom_path": "game.nds", "emulator_path": "desmume.exe", "save_path": "first.dsv"}}
-    dialog = NewRunDialog(catalog, [profile], launch, profile=profile)
-    dialog.save_mode_combo.setCurrentIndex(dialog.save_mode_combo.findData("import"))
-    dialog.save_edit.setText("chosen.dsv")
-    values = dialog.selection()
-    assert values["profile_id"] == "source"
-    assert values["game_id"] == "white"
-    assert values["launch_profile"]["save_path"] == "chosen.dsv"
+    launch = {"white": {"game_id": "white", "rom_path": "game.nds", "emulator_kind": "melonds", "save_path": "first.sav"}}
+    page = NewRunPage(catalog)
+    page.configure("white", [profile], launch, profile=profile)
+    values = page.selection()
+    assert values["profile_id"] == "source" and values["game_id"] == "white"
+    assert values["launch_profile"]["save_path"] == ""
     values["launch_profile"]["rom_path"] = "changed.nds"
     assert launch["white"]["rom_path"] == "game.nds"
-    assert launch["white"]["save_path"] == "first.dsv"
-    close(dialog, qt_app)
+    assert launch["white"]["save_path"] == "first.sav"
+    close(page, qt_app)
 
 
-def test_profile_choices_follow_game(qt_app, catalog):
+def test_profile_choices_follow_fixed_game(qt_app, catalog):
     profile = Profile("source", "Configuration Blanc", ChallengeEngine(catalog).generate("white", "normal", {}, 0, 42))
-    dialog = NewRunDialog(catalog, [profile], {}, profile=profile)
-    dialog.game_combo.setCurrentIndex(dialog.game_combo.findData("black"))
-    assert dialog.selection()["profile_id"] is None
-    assert dialog.profile_combo.findData("source") == -1
-    close(dialog, qt_app)
+    page = NewRunPage(catalog)
+    page.configure("black", [profile], {})
+    assert page.selection()["profile_id"] is None
+    assert page.configuration_combo.findData("source") == -1
+    close(page, qt_app)
 
 
 def test_new_run_empty_name_not_accepted(qt_app, catalog):
-    dialog = NewRunDialog(catalog, [], {})
-    dialog.name_edit.setText("   ")
-    dialog.accept()
-    assert dialog.result() != QDialog.DialogCode.Accepted
-    assert not dialog.error_label.isHidden()
-    close(dialog, qt_app)
+    page = NewRunPage(catalog)
+    page.configure("white", [], {})
+    page.name_edit.setText("   ")
+    spy = QSignalSpy(page.create_requested)
+    page.create_button.click()
+    assert spy.count() == 0 and not page.error_label.isHidden()
+    close(page, qt_app)
 
 
 def detail_fixture(manager, catalog):

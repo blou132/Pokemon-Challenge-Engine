@@ -45,6 +45,7 @@ def test_shiny_editor_exposes_original_and_unavailable_rates(page, catalog, game
     before = challenge.to_dict()
     page.load_challenge(challenge)
     assert not page.shiny_rate_group.isHidden()
+    page.go_to_step(2)
     assert not page.extras_card.isHidden()
     combo = page.shiny_rate_combo
     assert combo.currentData() == "original"

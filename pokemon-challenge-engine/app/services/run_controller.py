@@ -55,7 +55,7 @@ class _RunWorker(QObject):
                 self.timer.start()
             current = self.tracker.active_run
             if self.running and current is not None and current.run_id != run_id:
-                raise ValueError("Terminez la session DeSmuME suivie avant de changer de partie.")
+                raise ValueError("Terminez la session melonDS suivie avant de changer de partie.")
             self.activation_token = token
             run = self.tracker.prepare_activation(run_id)
             self.last_sample = None
@@ -154,7 +154,7 @@ class _RunWorker(QObject):
     def deactivate(self):
         def operation():
             if self.running:
-                raise ValueError("Fermez DeSmuME avant de libérer cette partie.")
+                raise ValueError("Fermez melonDS avant de libérer cette partie.")
             if self.tracker is not None:
                 self.tracker.deactivate()
             else:

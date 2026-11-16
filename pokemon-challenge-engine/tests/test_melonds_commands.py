@@ -56,6 +56,13 @@ def test_speed_is_pending_until_matching_native_result(commands):
     assert commands.poll_result() is None  # Old ACK is not accepted for the next command.
 
 
+def test_close_uses_identified_native_command_without_process_termination(commands):
+    request = commands.request("close", {})
+    assert request["command"] == "close" and request["parameters"] == {}
+    acknowledge(commands)
+    assert commands.poll_result()["ok"] is True
+
+
 def test_transient_native_replacement_lock_is_read_again(commands, monkeypatch):
     original_open = Path.open
     attempts = []
@@ -320,7 +327,8 @@ def test_native_controls_page_uses_owned_session(qt_app, catalog, tmp_path, monk
         assert all(button.isEnabled() for button in mode.page.speed_buttons.values())
         mode.open_settings("controls")
         assert mode.settings_tabs.currentWidget() is mode.native_settings
-        assert not mode.settings_tabs.isTabEnabled(mode._tab_ids["controls"])
+        assert set(mode._tab_ids) == {"native", "interface", "saves"}
+        assert mode.settings_tabs.isTabEnabled(mode._tab_ids["native"])
         sent = Mock()
         monkeypatch.setattr(mode.service, "request_native", sent)
         mode.native_settings._request("screen_layout", {"value": 2})

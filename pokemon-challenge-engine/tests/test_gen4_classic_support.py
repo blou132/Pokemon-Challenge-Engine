@@ -150,8 +150,30 @@ def test_gen4_heartbeat_has_identity_but_never_pk5_capabilities(tmp_path, game_i
         reader._message(value)
 
 
-def test_gen4_cannot_start_gen5_lua(tmp_path):
+def test_gen4_cannot_start_a_removed_legacy_reader(tmp_path):
     bridge = BridgeService(tmp_path / "bridge")
-    with pytest.raises(ValueError, match="Gen IV"):
+    with pytest.raises(ValueError, match="Émulateur inconnu"):
         EmulatorService(tmp_path, bridge).prepare("diamond", emulator_kind="desmume")
     assert bridge.session_dir is None
+
+
+@pytest.mark.parametrize("game_id,code", GAMES)
+def test_gen4_native_preparation_never_selects_a_gen5_memory_profile(tmp_path, game_id, code):
+    source = tmp_path / "gen4.nds"
+    source.write_bytes(rom(code))
+    original = source.read_bytes(), source.stat().st_mtime_ns
+    bridge = BridgeService(tmp_path / "bridge")
+    marker = EmulatorService(tmp_path, bridge).prepare(game_id, str(source))
+    try:
+        assert marker.name == "melonds-session.json"
+        reader = bridge.native_reader
+        assert reader.expected_code == code
+        assert not any(item["game_id"] == game_id for item in reader.profiles)
+        value = frame({"id": "white_fr_rev0", "game_id": game_id, "game_code": code, "revision": 0},
+                      bridge.session_id, status="ok", memory_profile="white_fr_rev0",
+                      party_count=1, party_hex="00" * 220, map_id=None)
+        with pytest.raises(ValueError, match="Profil mémoire"):
+            reader._message(value)
+        assert (source.read_bytes(), source.stat().st_mtime_ns) == original
+    finally:
+        bridge.stop()

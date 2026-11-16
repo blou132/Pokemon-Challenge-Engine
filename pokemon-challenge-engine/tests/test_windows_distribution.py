@@ -16,7 +16,7 @@ from app.services.config_service import AppConfig, ConfigService
 from app.services.run_isolation_service import RunIsolationService
 from app.services.save_manager_service import SaveManagerService
 from app.services.user_data_import import execute_import, plan_import
-from test_run_isolation import create, environment, tree
+from legacy_run_fixtures import HistoricalFixture, create, environment, tree
 
 
 @pytest.fixture
@@ -95,7 +95,7 @@ def test_import_preserves_source_and_existing_preferences(tmp_path):
 def test_old_isolated_adventure_relocates_save_states_ini_and_backup_lookup(environment):
     env = environment
     env.manager = RunManager(env.tmp / "ancienne" / "runs")
-    env.service = RunIsolationService(env.manager, running_probe=lambda _: False)
+    env.service = HistoricalFixture(env.manager, running_probe=lambda _: False)
     run = env.service.isolate(create(env), import_save=env.save, import_states=True)
     backups = SaveManagerService(Path(run.launch_profile["backup_directory"]))
     record = backups.backup(run.save_path, "white")

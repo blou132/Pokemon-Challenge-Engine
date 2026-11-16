@@ -124,11 +124,11 @@ class BridgeService:
         if message.event == "bridge_error":
             status = "error"
             error = error or ("La passerelle melonDS a signalé une erreur." if message.emulator == "melonds"
-                              else "Le script Lua a signalé une erreur.")
+                              else "La passerelle a signalé une erreur.")
         elif message.event == "emulator_closing":
             status = "disconnected"
             error = error or ("La passerelle ou melonDS a été fermé." if message.emulator == "melonds"
-                              else "Le script Lua ou l'émulateur a été fermé.")
+                              else "La passerelle ou l'émulateur a été fermé.")
         self._state = BridgeState(
             status=status, expected_game=self._state.expected_game, game_id=message.game_id,
             game_code=message.game_code, game_region=message.game_region, rom_revision=message.rom_revision,
@@ -190,7 +190,7 @@ class BridgeService:
                 temporary.replace(self._session_dir / "ack.txt")
                 break
             except OSError as exc:
-                # Lua may briefly hold ack.txt open on Windows. Keep the old
+                # The native bridge may briefly hold ack.txt open on Windows. Keep the old
                 # complete acknowledgement until an atomic replacement succeeds.
                 if getattr(exc, "winerror", None) not in {5, 32, 33} or attempt == 2:
                     raise
@@ -229,6 +229,6 @@ class BridgeService:
             self._state = replace(
                 self._state, status="disconnected", party_size=None, party=None, observation=None, observations=(),
                 last_error=("Aucune donnée récente de melonDS : connexion perdue ou jeu arrêté."
-                            if self.native_reader is not None else "Aucun message Lua récent : connexion perdue ou script arrêté."),
+                            if self.native_reader is not None else "Aucun message récent : connexion perdue ou émulateur arrêté."),
             )
         return self._state

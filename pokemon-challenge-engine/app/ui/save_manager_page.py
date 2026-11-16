@@ -1,4 +1,4 @@
-"""Sauvegardes normales, slots DeSmuME et backups explicitement configurés."""
+"""Sauvegardes de l’aventure, slots melonDS et backups vérifiés."""
 
 from collections.abc import Callable, Iterable
 from datetime import datetime
@@ -43,8 +43,11 @@ class SaveManagerPage(QWidget):
         self.emulator_running = False
         self.running_probe = running_probe
         self._loading = False
+        self._owned_paths = False
+        self._path_widgets = {}
         self._contexts: dict[str, dict] = {}
         layout = page_layout(self, "Sauvegardes", "Les fichiers sont choisis pour chaque jeu. Les backups automatiques sont désactivés par défaut.")
+        self.description_label = layout.itemAt(1).widget()
         self.game_combo = QComboBox()
         for game in games:
             if game.supports_melonds:
@@ -55,7 +58,7 @@ class SaveManagerPage(QWidget):
         normal, normal_layout = card("Sauvegarde normale")
         layout.addWidget(normal)
         self.save_edit = self._path_row(normal_layout, "Sauvegarde normale associée à ce jeu", "save")
-        self.save_info = label("Sauvegarde DeSmuME .dsv ou melonDS .sav.", "muted")
+        self.save_info = label("Sauvegarde normale melonDS .sav.", "muted")
         normal_layout.addWidget(self.save_info)
         row = QHBoxLayout()
         self.open_button = QPushButton("Ouvrir le dossier")
@@ -105,15 +108,15 @@ class SaveManagerPage(QWidget):
         self.backup_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         backup_layout.addWidget(self.backup_table)
         self.restore_button = QPushButton("Restaurer le backup sélectionné…")
-        self.restore_button.setToolTip("Confirmation obligatoire. Fermez toutes les instances de DeSmuME. Une copie de la sauvegarde actuelle sera créée avant remplacement.")
+        self.restore_button.setToolTip("Confirmation obligatoire. Fermez melonDS. Une copie de la sauvegarde actuelle sera créée avant remplacement.")
         self.restore_button.clicked.connect(self._restore_selected)
         backup_layout.addWidget(self.restore_button)
 
         states, states_layout = card("Save states — inventaire en lecture seule")
         layout.addWidget(states)
-        self.states_directory_edit = self._path_row(states_layout, "Dossier StateSlots de DeSmuME", "directory")
+        self.states_directory_edit = self._path_row(states_layout, "Dossier des save states melonDS", "directory")
         self.states_directory_label = states_layout.itemAt(1).widget()
-        self.states_stem_note = label("Nom commun des fichiers .ds0 à .ds9, sans cette extension", "muted")
+        self.states_stem_note = label("Nom commun des fichiers .ml0 à .ml9, sans cette extension", "muted")
         states_layout.addWidget(self.states_stem_note)
         self.states_stem_edit = QLineEdit()
         self.states_stem_edit.setPlaceholderText("Nom exact des fichiers, choisi manuellement")
@@ -124,7 +127,7 @@ class SaveManagerPage(QWidget):
         self.policy_combo.setCurrentIndex(self.policy_combo.findData("unmanaged"))
         states_layout.addWidget(label("Politique déclarée du challenge"))
         states_layout.addWidget(self.policy_combo)
-        self.states_policy_note = label("Politique affichée uniquement : PCE ne bloque pas les save states dans DeSmuME. Aucun chargement, enregistrement ou aperçu n'est effectué ici.", "muted")
+        self.states_policy_note = label("Les commandes PCE respectent la politique de cette partie. Les réglages natifs restent accessibles.", "muted")
         states_layout.addWidget(self.states_policy_note)
         self.states_table = self._table(("Slot", "Présence", "Date", "Taille"), rows=10)
         states_layout.addWidget(self.states_table)
@@ -160,7 +163,8 @@ class SaveManagerPage(QWidget):
         return table
 
     def _path_row(self, layout, title: str, kind: str) -> QLineEdit:
-        layout.addWidget(label(title))
+        title_label = label(title)
+        layout.addWidget(title_label)
         row = QHBoxLayout()
         edit = QLineEdit()
         edit.setMinimumWidth(0)
@@ -170,6 +174,7 @@ class SaveManagerPage(QWidget):
         row.addWidget(edit, 1)
         row.addWidget(browse)
         layout.addLayout(row)
+        self._path_widgets[edit] = (title_label, browse)
         return edit
 
     def _browse(self, edit: QLineEdit, kind: str) -> None:
@@ -189,16 +194,7 @@ class SaveManagerPage(QWidget):
 
     def set_context(self, game_id: str, settings: dict) -> None:
         self._contexts[game_id] = dict(settings)
-        melon = settings.get("emulator_kind") == "melonds"
-        self.states_directory_label.setText("Dossier des save states melonDS" if melon else "Dossier StateSlots de DeSmuME")
-        self.states_directory_edit.setAccessibleName(self.states_directory_label.text())
-        self.states_stem_note.setText("Nom commun des fichiers .ml0 à .ml9, sans cette extension" if melon else
-                                      "Nom commun des fichiers .ds0 à .ds9, sans cette extension")
-        self.states_policy_note.setText("Cet inventaire ne modifie aucun fichier. Le panneau melonDS permet de piloter les slots de la session active. Les menus natifs restent accessibles : File > Save state / Load state."
-            if melon else "Politique affichée uniquement : PCE ne bloque pas les save states dans DeSmuME. Aucun chargement, enregistrement ou aperçu n'est effectué ici.")
-        self.native_controls_button.setVisible(melon)
-        self.restore_button.setToolTip("Confirmation obligatoire. Fermez melonDS. Une copie de la sauvegarde actuelle sera créée avant remplacement." if melon else
-            "Confirmation obligatoire. Fermez toutes les instances de DeSmuME. Une copie de la sauvegarde actuelle sera créée avant remplacement.")
+        self.native_controls_button.show()
         self._loading = True
         try:
             index = self.game_combo.findData(game_id)
@@ -222,6 +218,23 @@ class SaveManagerPage(QWidget):
             self._loading = False
         self.refresh()
 
+    def bind_adventure(self, game_id: str, settings: dict) -> None:
+        """Paths belong to this run; only backup preferences remain editable."""
+        self.set_context(game_id, settings)
+        self._owned_paths = True
+        self.game_combo.setEnabled(False)
+        self.game_combo.hide()
+        self.description_label.setText("Sauvegardes et backups de cette aventure. Ses fichiers restent associés à cette partie.")
+        for edit, (title, browse) in self._path_widgets.items():
+            edit.setReadOnly(True)
+            edit.hide()
+            title.hide()
+            browse.hide()
+        self.states_stem_edit.setReadOnly(True)
+        self.states_stem_edit.hide()
+        self.states_stem_note.hide()
+        self.set_emulator_running(self.emulator_running)
+
     def current_settings(self) -> dict:
         return {
             "save_path": self.save_edit.text().strip(),
@@ -243,7 +256,7 @@ class SaveManagerPage(QWidget):
         self.running_probe = probe
 
     def _any_emulator_running(self) -> bool:
-        name = "melonDS" if self._contexts.get(self.game_combo.currentData(), {}).get("emulator_kind") == "melonds" else "DeSmuME"
+        name = "melonDS"
         if self.emulator_running:
             return True
         if self.running_probe is None:
@@ -286,7 +299,7 @@ class SaveManagerPage(QWidget):
         if self.states_directory_edit.text().strip() and self.states_stem_edit.text().strip():
             try:
                 slots = self.service.inspect_slots(self.states_directory_edit.text().strip(), self.states_stem_edit.text().strip(), game,
-                    emulator_kind=self._contexts.get(game, {}).get("emulator_kind", "desmume"))
+                    emulator_kind="melonds")
             except ValueError as exc:
                 errors.append(str(exc))
         for row in range(10):
@@ -316,16 +329,16 @@ class SaveManagerPage(QWidget):
             self._selected_service()
             if settings["save_path"]:
                 info = self.service.inspect_save(settings["save_path"], self.game_combo.currentData())
-                if not info.exists:
+                if not info.exists and not self._owned_paths:
                     raise SaveManagerError("Choisissez une sauvegarde existante avant d'enregistrer ce chemin.")
             if any(settings[key] for key in ("backup_on_launch", "backup_on_close", "backup_periodic")) and not settings["save_path"]:
-                extension = ".sav" if self._contexts.get(self.game_combo.currentData(), {}).get("emulator_kind") == "melonds" else ".dsv"
+                extension = ".sav"
                 raise SaveManagerError(f"Choisissez d'abord le fichier {extension} à copier automatiquement.")
             if bool(settings["save_state_directory"]) != bool(settings["save_state_stem"]):
                 raise SaveManagerError("Renseignez le dossier des slots et leur nom commun ensemble.")
             if settings["save_state_directory"]:
                 self.service.inspect_slots(settings["save_state_directory"], settings["save_state_stem"], self.game_combo.currentData(),
-                    emulator_kind=self._contexts.get(self.game_combo.currentData(), {}).get("emulator_kind", "desmume"))
+                    emulator_kind="melonds")
         except ValueError as exc:
             self.status_label.setText(str(exc))
             return
@@ -342,23 +355,20 @@ class SaveManagerPage(QWidget):
             self.status_label.setText(str(exc))
 
     def _restore_selected(self) -> None:
-        melon = self._contexts.get(self.game_combo.currentData(), {}).get("emulator_kind") == "melonds"
         row = self.backup_table.currentRow()
         if row < 0:
             self.status_label.setText("Sélectionnez un backup dans la liste.")
             return
         try:
             if self._any_emulator_running():
-                raise SaveManagerError("Fermez melonDS avant toute restauration." if melon else "Fermez toutes les instances de DeSmuME avant toute restauration.")
+                raise SaveManagerError("Fermez melonDS avant toute restauration.")
         except ValueError as exc:
             self.status_label.setText(str(exc))
             return
         filename = self.backup_table.item(row, 3).text()
         answer = QMessageBox.question(
             self, "Confirmer la restauration",
-            (f"Restaurer {filename} vers le fichier .sav choisi ?\n\nConfirmez que melonDS est fermé. La sauvegarde actuelle sera remplacée après création d'un backup de sécurité."
-             if melon else f"Restaurer {filename} vers le fichier .dsv choisi ?\n\n"
-             "Confirmez que toutes les instances de DeSmuME sont fermées. La sauvegarde actuelle sera remplacée après création d'un backup de sécurité."),
+            f"Restaurer {filename} vers la sauvegarde de cette partie ?\n\nConfirmez que melonDS est fermé. La sauvegarde actuelle sera remplacée après création d'un backup de sécurité.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:

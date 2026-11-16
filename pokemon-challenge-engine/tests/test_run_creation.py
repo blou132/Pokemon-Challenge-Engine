@@ -1,23 +1,20 @@
-"""V0.4.1 run creation reuses the existing challenge engine and refreshes persisted data."""
-
+"""Creation uses saved configurations and never inherits an existing save."""
 from copy import deepcopy
 import os
 from uuid import uuid4
-
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtWidgets import QApplication, QDialog, QFrame, QScrollArea
-
+from PySide6.QtTest import QSignalSpy
+from PySide6.QtWidgets import QApplication, QFrame, QScrollArea
 from app.core.challenge_engine import ChallengeEngine
+from app.core.profile_manager import ProfileManager
 from app.core.run_manager import RunManager
 from app.models.profile import Profile
-from app.models.challenge import Challenge
 from app.ui.challenge_page import ChallengePage
-from app.ui.run_dialogs import NewRunDialog, RunChallengeDialog
+from app.ui.new_run_page import NewRunPage
 from app.ui.runs_page import RunsPage
 from app.ui.theme import STYLESHEET
-
 
 @pytest.fixture(scope="module")
 def qt_app():
@@ -25,26 +22,22 @@ def qt_app():
     yield app
     app.processEvents()
 
-
 @pytest.fixture
 def manager(tmp_path):
     return RunManager(tmp_path / "runs")
-
 
 def close(widget, qt_app):
     widget.close()
     widget.deleteLater()
     qt_app.processEvents()
 
-
 def choose(combo, value):
     index = combo.findData(value)
     assert index >= 0
     combo.setCurrentIndex(index)
 
-
-def edit_rules(dialog, rules, *, seed=482193):
-    editor = dialog.editor
+def edit_rules(editor, rules, *, seed=482193):
+    choose(editor.game_combo, "white")
     choose(editor.preset_combo, "custom")
     editor.apply_preset()
     choose(editor.mode_combo, "custom")
@@ -53,230 +46,158 @@ def edit_rules(dialog, rules, *, seed=482193):
     editor.seed_edit.setText(str(seed))
     return editor
 
-
 def profile(catalog):
     states = {key: "required" if key in ("nuzlocke", "permanent_death", "species_clause") else "possible"
               for key in catalog.rules}
     return Profile("classic", "Classic Nuzlocke", ChallengeEngine(catalog).generate("white", "custom", states, 0, 482193))
 
+def creation(catalog, profiles=(), options=None, selected=None, game="white"):
+    page = NewRunPage(catalog)
+    page.configure(game, profiles, options or {}, profile=selected)
+    return page
 
-def test_three_explicit_sources_and_classic_has_no_challenge_controls(qt_app, catalog):
-    dialog = NewRunDialog(catalog, [], {})
-    assert [dialog.source_combo.itemData(i) for i in range(3)] == ["classic", "profile", "custom"]
-    assert dialog.profile_combo.isHidden()
-    assert dialog.configure_button.isHidden()
-    assert dialog.selection()["challenge"] is None
-    assert "0 règle active" in dialog.rules_label.text()
-    assert dialog.findChild(ChallengePage) is None
-    close(dialog, qt_app)
+@pytest.fixture
+def editor(qt_app, catalog, tmp_path):
+    widget = ChallengePage(catalog, ProfileManager(tmp_path / "profiles"), base_dir=tmp_path)
+    yield widget
+    close(widget, qt_app)
 
+def test_classic_does_not_embed_a_challenge_editor(qt_app, catalog):
+    page = creation(catalog)
+    assert page.configuration_combo.count() == 1
+    assert page.selection()["source"] == "classic"
+    assert page.findChild(ChallengePage) is None
+    close(page, qt_app)
 
 def test_existing_profile_has_explicit_name_and_rules(qt_app, catalog):
     source = profile(catalog)
-    dialog = NewRunDialog(catalog, [source], {}, profile=source)
-    assert dialog.source_combo.currentData() == "profile"
-    assert not dialog.profile_combo.isHidden()
-    assert "Modèle : Classic Nuzlocke" in dialog.rules_label.text()
-    assert all(name in dialog.rules_label.text() for name in ("Nuzlocke", "Mort permanente", "Species Clause"))
-    assert dialog.selection()["profile_id"] == source.id
-    assert dialog.selection()["challenge"] is None
-    close(dialog, qt_app)
+    page = creation(catalog, [source], selected=source)
+    assert page.configuration_combo.currentText() == "Classic Nuzlocke"
+    assert all(name in page.summary.text() for name in ("Nuzlocke", "Mort permanente", "Species Clause"))
+    assert page.selection()["profile_id"] == source.id
+    close(page, qt_app)
 
-
-def test_profile_source_without_selection_cannot_be_created(qt_app, catalog):
-    dialog = NewRunDialog(catalog, [], {})
-    choose(dialog.source_combo, "profile")
-    dialog.accept()
-    assert dialog.result() != QDialog.DialogCode.Accepted
-    assert "Sélectionnez un modèle" in dialog.error_label.text()
-    close(dialog, qt_app)
-
-
-def test_custom_source_requires_configuration(qt_app, catalog):
-    dialog = NewRunDialog(catalog, [], {})
-    choose(dialog.source_combo, "custom")
-    assert not dialog.configure_button.isHidden()
-    assert dialog.profile_combo.isHidden()
-    dialog.accept()
-    assert dialog.result() != QDialog.DialogCode.Accepted
-    assert "Configurez les règles" in dialog.error_label.text()
-    close(dialog, qt_app)
-
-
-def test_custom_reuses_editor_engine_and_does_not_write_profile(qt_app, catalog, tmp_path):
-    dialog = RunChallengeDialog(catalog, "white")
-    editor = edit_rules(dialog, ("nuzlocke", "permanent_death"))
-    choose(editor.state_controls["species_clause"], "forbidden")
-    assert isinstance(editor, ChallengePage)
-    assert isinstance(editor.engine, ChallengeEngine)
-    assert editor.profiles is None
-    assert not editor.game_combo.isEnabled()
-    dialog.accept()
-    assert dialog.result() == QDialog.DialogCode.Accepted
-    data = dialog.configuration()
-    assert set(data["active_rules"]) == {"nuzlocke", "permanent_death"}
-    assert data["rule_states"]["species_clause"] == "forbidden"
-    assert data["seed"] == 482193
-    assert data["settings"]["preset_id"] == "custom"
-    assert editor.save_button.isHidden() and editor.launch_button.isHidden()
-    editor.save_profile()
-    assert not list(tmp_path.iterdir())
-    close(dialog, qt_app)
-
-
-def test_configuration_only_never_emits_launch(qt_app, catalog):
-    from PySide6.QtTest import QSignalSpy
-    dialog = RunChallengeDialog(catalog, "white")
-    edit_rules(dialog, ("nuzlocke", "permanent_death"))
-    dialog.accept()
-    spy = QSignalSpy(dialog.editor.launch_requested)
-    dialog.editor.request_launch()
+def test_stale_profile_choice_cannot_emit_creation(qt_app, catalog):
+    page = creation(catalog)
+    page.configuration_combo.addItem("Supprimé", "absent")
+    choose(page.configuration_combo, "absent")
+    spy = QSignalSpy(page.create_requested)
+    page.create_button.click()
     assert spy.count() == 0
-    close(dialog, qt_app)
+    assert not page.error_label.isHidden()
+    close(page, qt_app)
 
+def test_custom_configuration_saved_before_it_can_be_selected(editor, qt_app, catalog):
+    edit_rules(editor, ("nuzlocke", "permanent_death"))
+    choose(editor.state_controls["species_clause"], "forbidden")
+    editor.generate()
+    assert editor.profiles.list_profiles() == []
+    editor.name_edit.setText("Mon défi")
+    saved = editor.save_profile()
+    assert set(saved.challenge.active_rules) == {"nuzlocke", "permanent_death"}
+    assert saved.challenge.rule_states["species_clause"] == "forbidden"
+    assert saved.challenge.seed == 482193
+    page = creation(catalog, editor.profiles.list_profiles(), selected=saved)
+    assert page.selection()["profile_id"] == saved.id
+    close(page, qt_app)
 
-def test_existing_preset_seed_and_rules_are_kept(qt_app, catalog):
-    dialog = RunChallengeDialog(catalog, "white")
-    choose(dialog.editor.preset_combo, "classic_nuzlocke")
-    dialog.editor.apply_preset()
-    dialog.editor.seed_edit.setText("123456")
-    dialog.editor.generate()
-    expected = dialog.configuration()
-    dialog.accept()
-    assert dialog.configuration() == expected  # No regeneration of an existing preview.
+def test_preview_does_not_emit_start_or_save(editor):
+    spy = QSignalSpy(editor.start_run_requested)
+    edit_rules(editor, ("nuzlocke", "permanent_death"))
+    editor.generate()
+    assert spy.count() == 0 and editor.profiles.list_profiles() == []
+
+def test_existing_preset_seed_and_rules_are_kept(editor):
+    choose(editor.game_combo, "white")
+    choose(editor.preset_combo, "classic_nuzlocke")
+    editor.apply_preset()
+    editor.seed_edit.setText("123456")
+    editor.generate()
+    expected = deepcopy(editor.challenge.to_dict())
+    editor.name_edit.setText("Nuzlocke")
+    assert editor.save_profile().challenge.to_dict() == expected
     assert expected["settings"]["preset_id"] == "classic_nuzlocke"
     assert expected["seed"] == 123456
     assert set(expected["active_rules"]) == {"nuzlocke", "permanent_death", "species_clause"}
-    close(dialog, qt_app)
 
-
-def test_rule_parameter_changes_regenerate_stale_preview(qt_app, catalog):
-    dialog = RunChallengeDialog(catalog, "white")
-    editor = edit_rules(dialog, ("level_cap", "catch_limit"))
+def test_rule_parameter_changes_regenerate_stale_preview(editor):
+    edit_rules(editor, ("level_cap", "catch_limit"))
     editor.generate()
     editor.parameter_controls["level_cap"]["max_level"].setValue(38)
     editor.parameter_controls["catch_limit"]["per_zone"].setValue(2)
     assert editor.challenge is None
-    dialog.accept()
-    data = dialog.configuration()
-    assert data["settings"]["rule_parameters"] == {"level_cap": {"max_level": 38}, "catch_limit": {"per_zone": 2}}
-    close(dialog, qt_app)
+    editor.generate()
+    assert editor.challenge.settings["rule_parameters"] == {"level_cap": {"max_level": 38}, "catch_limit": {"per_zone": 2}}
 
-
-def test_monotype_reuses_seed_driven_configuration(qt_app, catalog):
-    dialog = RunChallengeDialog(catalog, "white")
-    editor = edit_rules(dialog, ("monotype",), seed=87215)
-    assert not editor.monotype_row.isHidden()
-    dialog.accept()
-    data = dialog.configuration()
+def test_monotype_reuses_seed_driven_configuration(editor):
+    edit_rules(editor, ("monotype",), seed=87215)
+    editor.generate()
+    data = editor.challenge.to_dict()
     assert data["monotype"]["type_id"] in data["monotype"]["allowed_types"]
     assert data["active_rules"] == ["monotype"]
-    close(dialog, qt_app)
 
-
-def test_random_count_uses_existing_feasible_rule_selection(qt_app, catalog):
-    dialog = RunChallengeDialog(catalog, "white")
-    editor = edit_rules(dialog, ("nuzlocke", "permanent_death"))
+def test_random_count_uses_existing_feasible_rule_selection(editor):
+    edit_rules(editor, ("nuzlocke", "permanent_death"))
     choose(editor.mode_combo, "random")
     choose(editor.state_controls["shiny_only"], "forbidden")
     editor.count_spin.setValue(5)
-    dialog.accept()
-    data = dialog.configuration()
-    assert len(data["active_rules"]) == 5
-    assert "shiny_only" not in data["active_rules"]
-    assert {"nuzlocke", "permanent_death"} <= set(data["active_rules"])
-    close(dialog, qt_app)
+    editor.generate()
+    assert len(editor.challenge.active_rules) == 5
+    assert "shiny_only" not in editor.challenge.active_rules
+    assert {"nuzlocke", "permanent_death"} <= set(editor.challenge.active_rules)
 
-
-def test_invalid_dependency_is_rejected_by_existing_engine(qt_app, catalog):
-    dialog = RunChallengeDialog(catalog, "white")
-    editor = edit_rules(dialog, ("nuzlocke",))
+def test_invalid_dependency_is_rejected_by_existing_engine(editor):
+    edit_rules(editor, ("nuzlocke",))
     choose(editor.state_controls["permanent_death"], "forbidden")
-    dialog.accept()
-    assert dialog.result() != QDialog.DialogCode.Accepted
+    editor.generate()
     assert editor.challenge is None
-    assert not dialog.error_label.isHidden()
-    close(dialog, qt_app)
+    assert editor.save_profile() is None
+    assert editor.profiles.list_profiles() == []
 
-
-def test_custom_run_snapshot_has_no_profile_and_remains_independent(qt_app, catalog, manager):
-    editor = RunChallengeDialog(catalog, "white")
+def test_run_snapshot_remains_independent_from_later_profile_edits(editor, manager):
     edit_rules(editor, ("nuzlocke", "permanent_death"))
-    editor.accept()
-    dialog = NewRunDialog(catalog, [profile(catalog)], {})
-    choose(dialog.game_combo, "white")
-    dialog.set_custom_challenge(editor.configuration())
-    values = dialog.selection()
-    assert values["source"] == "custom" and values["profile_id"] is None
-    run = manager.create(values["name"], values["game_id"], challenge=Challenge.from_dict(values["challenge"]), profile_id=values["profile_id"])
-    values["challenge"]["active_rules"].clear()
-    dialog.custom_challenge["active_rules"].clear()
-    saved = manager.load(run.run_id)
-    assert saved.profile_id is None
-    assert set(saved.rules_snapshot["active_rules"]) == {"nuzlocke", "permanent_death"}
-    close(dialog, qt_app)
-    close(editor, qt_app)
+    editor.generate()
+    editor.name_edit.setText("Défi")
+    saved = editor.save_profile()
+    run = manager.create("Aventure", "white", challenge=saved.challenge, profile_id=saved.id)
+    editor.profiles.update_challenge(saved.id, "Modifié", ChallengeEngine(editor.catalog).generate("white", "normal", {}, 0, 1))
+    assert set(manager.load(run.run_id).rules_snapshot["active_rules"]) == {"nuzlocke", "permanent_death"}
 
+def test_switching_to_classic_drops_profile_selection(qt_app, catalog):
+    source = profile(catalog)
+    page = creation(catalog, [source], selected=source)
+    choose(page.configuration_combo, None)
+    assert page.selection()["profile_id"] is None
+    assert page.selection()["source"] == "classic"
+    close(page, qt_app)
 
-def test_switching_to_classic_discards_custom_source_in_selection(qt_app, catalog):
-    dialog = NewRunDialog(catalog, [], {})
-    custom = ChallengeEngine(catalog).generate(dialog.game_combo.currentData(), "normal", {}, 0, 42).to_dict()
-    dialog.set_custom_challenge(custom)
-    choose(dialog.source_combo, "classic")
-    assert dialog.selection()["challenge"] is None
-    assert dialog.selection()["profile_id"] is None
-    assert dialog.configure_button.isHidden()
-    close(dialog, qt_app)
-
-
-def test_changing_game_invalidates_custom_snapshot(qt_app, catalog):
-    dialog = NewRunDialog(catalog, [], {})
-    choose(dialog.game_combo, "white")
-    dialog.set_custom_challenge(ChallengeEngine(catalog).generate("white", "normal", {}, 0, 42).to_dict())
-    choose(dialog.game_combo, "black")
-    assert dialog.selection()["challenge"] is None
-    dialog.accept()
-    assert dialog.result() != QDialog.DialogCode.Accepted
-    close(dialog, qt_app)
-
-
-def test_wrong_game_custom_configuration_is_rejected(qt_app, catalog):
-    dialog = NewRunDialog(catalog, [], {})
-    choose(dialog.game_combo, "white")
+def test_other_game_cannot_reuse_previous_profile(qt_app, catalog):
+    source = profile(catalog)
+    page = creation(catalog, [source], selected=source)
+    page.configure("black", [source], {})
+    assert page.selection()["profile_id"] is None
+    assert page.configuration_combo.findData(source.id) == -1
     with pytest.raises(ValueError, match="jeu"):
-        dialog.set_custom_challenge(ChallengeEngine(catalog).generate("black", "normal", {}, 0, 42).to_dict())
-    assert dialog.custom_challenge is None
-    close(dialog, qt_app)
+        page.configure("black", [source], {}, profile=source)
+    close(page, qt_app)
 
+def test_discarded_editor_changes_preserve_saved_configuration(editor):
+    edit_rules(editor, ("level_cap",))
+    editor.generate()
+    editor.name_edit.setText("Défi")
+    saved = editor.save_profile()
+    before = deepcopy(editor.profiles.load(saved.id))
+    editor.load_profile(saved)
+    editor.seed_edit.setText("999")
+    editor.reset_for_new()
+    assert editor.profiles.load(saved.id) == before
 
-def test_cancel_custom_editor_preserves_previous_configuration(qt_app, catalog, monkeypatch):
-    dialog = NewRunDialog(catalog, [], {})
-    game_id = dialog.game_combo.currentData()
-    custom = ChallengeEngine(catalog).generate(game_id, "normal", {}, 0, 42).to_dict()
-    dialog.set_custom_challenge(custom)
-    original = deepcopy(dialog.custom_challenge)
-    def cancel(editor):
-        editor.editor.seed_edit.setText("999")
-        return QDialog.DialogCode.Rejected
-    monkeypatch.setattr(RunChallengeDialog, "exec", cancel)
-    dialog.configure_button.click()
-    assert dialog.custom_challenge == original
-    close(dialog, qt_app)
-
-
-def test_save_import_source_is_selected_only_after_explicit_choice(qt_app, catalog):
-    dialog = NewRunDialog(catalog, [], {"white": {"save_path": "user.dsv", "rom_path": "white.nds"}})
-    choose(dialog.game_combo, "white")
-    assert dialog.selection()["save_path"] is None
-    assert dialog.selection()["launch_profile"]["save_path"] == ""
-    assert dialog.configured_save_button.isHidden()
-    choose(dialog.save_mode_combo, "import")
-    assert not dialog.configured_save_button.isHidden()
-    dialog.configured_save_button.click()
-    assert dialog.selection()["save_path"] == "user.dsv"
-    assert dialog.selection()["launch_profile"]["save_path"] == "user.dsv"
-    close(dialog, qt_app)
-
+def test_normal_creation_never_inherits_a_battery(qt_app, catalog):
+    page = creation(catalog, options={"white": {"save_path": "user.dsv", "rom_path": "white.nds"}})
+    assert page.selection()["save_mode"] == "new"
+    assert page.selection()["save_path"] is None
+    assert page.selection()["launch_profile"]["save_path"] == ""
+    close(page, qt_app)
 
 def test_created_run_immediately_appears_with_confirmation(qt_app, catalog, manager):
     page = RunsPage(catalog, manager)
@@ -332,21 +253,17 @@ def test_failed_readback_never_claims_run_created(qt_app, catalog, manager):
 
 
 @pytest.mark.parametrize("size", [(1366, 768), (1920, 1080)])
-def test_creation_and_custom_editor_fit_target_viewports(qt_app, catalog, size):
-    dialog = NewRunDialog(catalog, [profile(catalog)], {}, profile=profile(catalog))
-    dialog.setStyleSheet(STYLESHEET)
-    dialog.show()
-    qt_app.processEvents()
-    assert dialog.width() < size[0] and dialog.height() < size[1]
-    assert not dialog.grab().isNull()
-    editor = RunChallengeDialog(catalog, "white")
-    editor.setStyleSheet(STYLESHEET)
-    editor.resize(min(1000, size[0] - 50), size[1] - 68)
-    editor.show()
-    qt_app.processEvents()
-    scroll = editor.editor.findChild(QScrollArea)
-    assert scroll.verticalScrollBar().maximum() > 0
-    assert editor.width() < size[0] and editor.height() < size[1]
-    assert not editor.grab().isNull()
-    close(editor, qt_app)
-    close(dialog, qt_app)
+def test_creation_and_editor_fit_target_viewports(qt_app, catalog, size, tmp_path):
+    source = profile(catalog)
+    page = creation(catalog, [source], selected=source)
+    editor = ChallengePage(catalog, ProfileManager(tmp_path / "profiles"))
+    for widget in (page, editor):
+        widget.setStyleSheet(STYLESHEET)
+        widget.resize(size[0] - 240, size[1] - 80)
+        widget.show()
+        qt_app.processEvents()
+        scroll = widget.findChild(QScrollArea)
+        assert scroll.horizontalScrollBar().maximum() == 0
+        assert widget.width() < size[0] and widget.height() < size[1]
+        assert not widget.grab().isNull()
+        close(widget, qt_app)

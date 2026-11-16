@@ -6,9 +6,8 @@ import secrets
 
 from PySide6.QtCore import Signal, QSignalBlocker
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QGridLayout, QHBoxLayout,
-    QHeaderView, QLineEdit, QPushButton, QSpinBox, QTableWidget,
-    QTableWidgetItem, QTextBrowser, QWidget,
+    QCheckBox, QComboBox, QFormLayout, QGridLayout, QHBoxLayout,
+    QLineEdit, QPushButton, QScrollArea, QSpinBox, QWidget,
 )
 
 from app.core.catalog import Catalog
@@ -19,15 +18,15 @@ from app.core.random_selector import RandomSelector
 from app.core.rule_engine import RuleEngine, combination_notes
 from app.models.challenge import Challenge
 from app.services.rom_transformation_service import (
-    ADVANCED_DEFAULTS, SHINY_SCOPE, RandomizerOptions, RandomizerToolStore, RomTransformationService, transformation_options,
+    ADVANCED_DEFAULTS, SHINY_SCOPE, RandomizerOptions, RomTransformationService, transformation_options,
 )
-from app.services.randomizer_tool_discovery_service import RandomizerToolDiscoveryService
 from app.ui.monotype_wheel import MonotypeDialog
 from app.ui.widgets.randomizer_configuration import (
-    CATEGORY_LABELS, RandomizerConfiguration, RandomizerToolVerificationDialog,
+    CATEGORY_LABELS, RandomizerConfiguration,
     ADVANCED_LABELS,
 )
-from app.ui.widgets.common import MODE_LABELS, STATUS_LABELS, card, label, page_layout
+from app.ui.widgets.common import MODE_LABELS, card, label, page_layout
+from app.ui.widgets.challenge_steps import ChallengeSteps, ChallengeSummary, RuleChoices
 
 LOGGER = logging.getLogger(__name__)
 STATES = [("✓ Obligatoire", "required"), ("? Possible", "possible"), ("× Interdite", "forbidden")]
@@ -89,7 +88,7 @@ def challenge_summary(challenge: Challenge, catalog: Catalog) -> str:
 class ChallengePage(QWidget):
     back_requested = Signal()
     saved = Signal(object)
-    launch_requested = Signal(object)
+    start_run_requested = Signal(object)
 
     def __init__(self, catalog: Catalog, profiles: ProfileManager | None, parent: QWidget | None = None,
                  *, configuration_only: bool = False, base_dir: Path | None = None) -> None:
@@ -107,19 +106,50 @@ class ChallengePage(QWidget):
         self._generated_parameter_rules = set()
         self._generated_parameter_signature = None
         self._randomizer_base_dir = None
-        layout = page_layout(self, "Configurer le challenge" if configuration_only else "Configurer un modèle",
-                             "Ces règles seront copiées directement dans votre partie." if configuration_only else
-                             "Composez des règles réutilisables. Chaque sauvegarde crée un nouveau modèle pour vos aventures dans Mes parties.")
-        self.back_button = QPushButton("← Modèles de challenge")
+        self._editing_profile_id = None
+        layout = page_layout(self, "Configurer le challenge" if configuration_only else "Créer un challenge",
+                             "Choisissez votre jeu, composez vos règles et enregistrez une configuration réutilisable.")
+        self.back_button = QPushButton("← Challenges")
         self.back_button.clicked.connect(self.back_requested.emit)
         layout.addWidget(self.back_button)
         self.back_button.setVisible(not configuration_only)
-        layout.addWidget(self._build_options())
-        layout.addWidget(self._build_rules())
-        layout.addWidget(self._build_extras())
-        self.set_randomizer_base_dir(base_dir if base_dir is not None else profiles.root.parent if profiles is not None else None)
-        layout.addWidget(self._build_result())
+        steps_bar = QHBoxLayout()
+        self.step_buttons = []
+        names = ("Jeu", "Règles", "Options", "Résumé") + (() if configuration_only else ("Enregistrer",))
+        for index, name in enumerate(names):
+            button = QPushButton(f"{index + 1} · {name}")
+            button.setCheckable(True)
+            button.setStyleSheet("QPushButton:checked {background:#39315b;border-color:#9b8bff;color:#ffffff;}")
+            button.clicked.connect(lambda _checked=False, step=index: self.go_to_step(step))
+            self.step_buttons.append(button)
+            steps_bar.addWidget(button)
+        layout.addLayout(steps_bar)
+        self.steps = ChallengeSteps()
+        for section in (self._build_options(), self._build_rules(), self._build_extras(), self._build_result()):
+            self.steps.addWidget(section)
+        save_section = self._build_save()
+        if not configuration_only:
+            self.steps.addWidget(save_section)
+        else:
+            save_section.setParent(self)
+            save_section.hide()
+        layout.addWidget(self.steps)
+        self.feedback = label("")
+        self.feedback.hide()
+        layout.addWidget(self.feedback)
+        navigation = QHBoxLayout()
+        self.previous_button = QPushButton("← Précédent")
+        self.next_button = QPushButton("Continuer →")
+        self.next_button.setObjectName("primary")
+        self.previous_button.clicked.connect(lambda: self.go_to_step(self.steps.currentIndex() - 1))
+        self.next_button.clicked.connect(lambda: self.go_to_step(self.steps.currentIndex() + 1))
+        navigation.addWidget(self.previous_button)
+        navigation.addStretch()
+        navigation.addWidget(self.next_button)
+        layout.addLayout(navigation)
         layout.addStretch()
+        self.set_randomizer_base_dir(base_dir if base_dir is not None else profiles.root.parent if profiles is not None else None)
+        self._update_step_navigation()
         self.mode_combo.currentIndexChanged.connect(self._constraints_changed)
         self.game_combo.currentIndexChanged.connect(self._constraints_changed)
         self.count_spin.valueChanged.connect(self.invalidate)
@@ -183,36 +213,9 @@ class ChallengePage(QWidget):
         self.state_summary = label("", "badge")
         rules_box.addWidget(self.state_summary)
         rules_box.addWidget(label("Personnalisé : seules les obligations et leurs dépendances sont retenues. Aléatoire : les règles possibles complètent le total.", "muted"))
-        self.rules_table = QTableWidget(len(self.catalog.rules), 3)
-        self.rules_table.setHorizontalHeaderLabels(["Règle", "Niveau de support", "Votre choix"])
-        self.rules_table.verticalHeader().hide()
-        self.rules_table.setShowGrid(False)
-        self.rules_table.setAlternatingRowColors(True)
-        self.rules_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.rules_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        self.rules_table.setMinimumHeight(320)
-        self.rules_table.setMaximumHeight(450)
-        self.rules_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.rules_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        self.rules_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        self.rules_table.setColumnWidth(2, 178)
-        for row, rule in enumerate(self.catalog.rules.values()):
-            item = QTableWidgetItem(rule.name)
-            required_names = ", ".join(self.catalog.rules[r].name for r in rule.requires)
-            conflict_names = ", ".join(self.catalog.rules[r].name for r in rule.conflicts_with)
-            item.setToolTip(rule.description + (f"\nNécessite : {required_names}" if required_names else "") + (f"\nIncompatible avec : {conflict_names}" if conflict_names else ""))
-            self.rules_table.setItem(row, 0, item)
-            self.rules_table.setItem(row, 1, QTableWidgetItem(STATUS_LABELS[rule.implementation_status]))
-            combo = QComboBox()
-            for text, value in STATES:
-                combo.addItem(text, value)
-            combo.setCurrentIndex(1)
-            combo.setAccessibleName(f"État de la règle {rule.name}")
-            combo.currentIndexChanged.connect(self._constraints_changed)
-            self.rules_table.setCellWidget(row, 2, combo)
-            self.rules_table.setRowHeight(row, 46)
-            self.state_controls[rule.id] = combo
-        rules_box.addWidget(self.rules_table)
+        self.rule_choices = RuleChoices(self.catalog, STATES, self._constraints_changed)
+        self.state_controls = self.rule_choices.controls
+        rules_box.addWidget(self.rule_choices)
         self.capacity_label = label("", "muted")
         rules_box.addWidget(self.capacity_label)
         return rules_card
@@ -221,6 +224,8 @@ class ChallengePage(QWidget):
         """Construire la roue Monotype et les paramètres décrits par le catalogue."""
         extras, extras_box = card("03  /  Affiner le challenge")
         self.extras_card = extras
+        self.no_options_label = label("Les règles sélectionnées n'ont pas de paramètres supplémentaires.", "muted")
+        extras_box.addWidget(self.no_options_label)
         self.monotype_row = QWidget()
         mono_row = QHBoxLayout(self.monotype_row)
         mono_row.setContentsMargins(0, 0, 0, 0)
@@ -232,7 +237,7 @@ class ChallengePage(QWidget):
         extras_box.addWidget(self.monotype_row)
         self.monotype_note = label("La roue configure le type de la règle Monotype active. Sans tirage manuel, le type est déterminé par la seed.", "muted")
         extras_box.addWidget(self.monotype_note)
-        self.monotype_starters_check = QCheckBox("Remplacer les trois starters dans la ROM dédiée (ZX requis)")
+        self.monotype_starters_check = QCheckBox("Proposer trois starters compatibles avec le type choisi")
         self.monotype_starters_check.setChecked(True)
         self.monotype_starters_check.setToolTip("Trois espèces distinctes compatibles. "
             "Le choix utilise les types et évolutions effectifs après randomisation et la seed du challenge.")
@@ -268,8 +273,6 @@ class ChallengePage(QWidget):
         extras_box.addWidget(self.shiny_rate_group)
         self.randomizer_widget = RandomizerConfiguration()
         self.randomizer_widget.changed.connect(self.invalidate)
-        self.randomizer_widget.verify_tool_requested.connect(self._verify_randomizer_tools)
-        self.randomizer_widget.discover_tools_requested.connect(self._discover_randomizer_tools)
         extras_box.addWidget(self.randomizer_widget)
         form = self.parameter_form = QFormLayout()
         for rule in self.catalog.rules.values():
@@ -289,50 +292,29 @@ class ChallengePage(QWidget):
         return extras
 
     def set_randomizer_base_dir(self, base_dir: Path | None):
-        """Attach explicit persistent storage; local tool paths never enter a model."""
+        """Keep explicit storage context for callers; tools live in advanced settings."""
         self._randomizer_base_dir = Path(base_dir) if base_dir is not None else None
-        self.randomizer_widget.set_auto_discovery_enabled(base_dir is not None)
-        if self._randomizer_base_dir is None:
-            self.randomizer_widget.set_tool_status("unverified", "Le stockage local des outils n'est pas associé à cet éditeur.")
-            return
-        try:
-            paths = RandomizerToolStore(self._randomizer_base_dir).load()
-        except (ValueError, OSError) as exc:
-            self.randomizer_widget.set_tool_status("unverified", str(exc))
-        else:
-            self.randomizer_widget.set_tool_paths(paths["java_path"], paths["jar_path"])
-            self.randomizer_widget.set_tool_status("unverified", "Chemins locaux chargés. Les outils seront revérifiés avant chaque transformation.")
 
-    def _discover_randomizer_tools(self, java_path, jar_path):
-        if self._randomizer_base_dir is None:
-            self.randomizer_widget.set_tool_status("error", "Le stockage local des outils n'est pas associé à cet éditeur.")
+    def go_to_step(self, index):
+        if not 0 <= index < self.steps.count():
             return
-        service = RandomizerToolDiscoveryService(self._randomizer_base_dir)
-        self.randomizer_widget.set_tool_status("checking", "Recherche locale et vérification des outils en cours…")
-        dialog = RandomizerToolVerificationDialog(lambda: service.discover(java_path, jar_path), self)
-        dialog.begin()
-        accepted = dialog.exec() == dialog.DialogCode.Accepted
-        found = dialog.result_data
-        if accepted and found is not None:
-            self.randomizer_widget.set_tool_paths(found.java_path, found.jar_path)
-            self.randomizer_widget.set_tool_status("verified" if found.verified else "unverified", found.message)
-        else:
-            self.randomizer_widget.set_tool_status("error", dialog.error or "Recherche des outils non terminée.")
-        dialog.deleteLater()
+        if index >= 3 and self.challenge is None:
+            self.generate()
+            if self.challenge is None:
+                self._update_step_navigation()
+                return
+        self.steps.setCurrentIndex(index)
+        self._update_step_navigation()
+        self.findChild(QScrollArea).verticalScrollBar().setValue(0)
 
-    def _verify_randomizer_tools(self, java_path, jar_path):
-        if self._randomizer_base_dir is None:
-            self.randomizer_widget.set_tool_status("error", "Le stockage local des outils n'est pas associé à cet éditeur.")
-            return
-        store = RandomizerToolStore(self._randomizer_base_dir)
-        self.randomizer_widget.set_tool_status("checking", "Vérification des outils en cours…")
-        dialog = RandomizerToolVerificationDialog(lambda: store.save(java_path, jar_path), self)
-        dialog.begin()
-        accepted = dialog.exec() == dialog.DialogCode.Accepted
-        self.randomizer_widget.set_tool_status("verified" if accepted else "error",
-            "Outils vérifiés et enregistrés localement. Compatibilité de la ROM encore à vérifier."
-            if accepted else dialog.error or "Vérification des outils non terminée.")
-        dialog.deleteLater()
+    def _update_step_navigation(self):
+        index = self.steps.currentIndex()
+        for number, button in enumerate(self.step_buttons):
+            button.setChecked(number == index)
+            button.setAccessibleDescription("Étape actuelle" if number == index else "")
+        self.previous_button.setEnabled(index > 0)
+        self.next_button.setVisible(index < self.steps.count() - 1)
+        self.next_button.setText("Vérifier le résumé →" if index == 2 else "Continuer →")
 
     def _restore_original_shiny_rate(self, *_args):
         support = RomTransformationService.shiny_rate_support(self.game_combo.currentData())
@@ -360,50 +342,33 @@ class ChallengePage(QWidget):
             "Un taux personnalisé concerne ce générateur seulement : il ne garantit pas des starters shiny.")
 
     def _build_result(self) -> QWidget:
-        """Construire l'aperçu du challenge et ses actions de sauvegarde/lancement."""
-        result, result_box = card("04  /  Votre challenge")
-        generate_row = QHBoxLayout()
-        self.generate_button = QPushButton("Générer le challenge")
-        self.generate_button.setObjectName("primary")
+        result, result_box = card("04  /  Vérifier le résumé")
+        self.generate_button = QPushButton("Actualiser le résumé")
         self.generate_button.clicked.connect(self.generate)
-        generate_row.addWidget(self.generate_button)
-        generate_row.addWidget(label("Un tirage exact, sans doublon, avec une seed conservée.", "muted"), 1)
-        result_box.addLayout(generate_row)
-        self.feedback = label("")
-        self.feedback.hide()
-        result_box.addWidget(self.feedback)
-        self.preview = QTextBrowser()
-        self.preview.setMinimumHeight(240)
-        self.preview.setPlainText("Votre aperçu apparaîtra ici après la génération.")
+        result_box.addWidget(self.generate_button)
+        self.preview = ChallengeSummary()
+        self.preview.setPlainText("Votre aperçu apparaîtra après la vérification des règles.")
         result_box.addWidget(self.preview)
-        action_row = QHBoxLayout()
+        return result
+
+    def _build_save(self) -> QWidget:
+        result, box = card("05  /  Enregistrer le challenge")
         self.name_edit = QLineEdit()
-        self.name_edit.setPlaceholderText("Nom du modèle, par exemple Classic Nuzlocke")
+        self.name_edit.setPlaceholderText("Nom du challenge, par exemple Nuzlocke Blanc")
         self.name_edit.setMaxLength(100)
-        self.save_button = QPushButton("Sauvegarder le modèle")
+        box.addWidget(label("Nom du challenge", "muted"))
+        box.addWidget(self.name_edit)
+        self.save_button = QPushButton("Enregistrer le challenge")
+        self.save_button.setObjectName("primary")
         self.save_button.clicked.connect(self.save_profile)
-        self.launch_button = QPushButton("Lancer directement dans DeSmuME")
+        box.addWidget(self.save_button)
+        self.launch_button = QPushButton("Enregistrer et préparer une partie")
         self.launch_button.clicked.connect(self.request_launch)
-        action_row.addWidget(self.name_edit, 1)
-        action_row.addWidget(self.save_button)
-        result_box.addLayout(action_row)
-        self.legacy_toggle = QPushButton("▸ Lancement direct historique")
-        self.legacy_toggle.setCheckable(True)
-        result_box.addWidget(self.legacy_toggle)
-        legacy, legacy_box = card()
-        legacy_box.addWidget(label("Ce lancement ne crée pas de partie. Pour une aventure avec sa propre progression, utilisez Mes parties.", "muted"))
-        legacy_box.addWidget(self.launch_button)
-        result_box.addWidget(legacy)
-        legacy.hide()
-        self.legacy_toggle.toggled.connect(legacy.setVisible)
-        self.legacy_toggle.toggled.connect(lambda expanded: self.legacy_toggle.setText(
-            ("▾" if expanded else "▸") + " Lancement direct historique"))
+        box.addWidget(self.launch_button)
+        box.addWidget(label("Chaque aventure conserve ses propres règles et sa progression. Modifier ce challenge ne change pas les parties existantes.", "muted"))
         if self.configuration_only:
-            for widget in (self.name_edit, self.save_button, self.launch_button, self.legacy_toggle):
-                widget.hide()
-        result_box.addWidget(label("Les règles sont copiées dans la partie, sans créer de modèle. Aucune règle n'est imposée directement dans Pokémon."
-                                  if self.configuration_only else
-                                  "Un modèle conserve des règles réutilisables ; chaque partie aura sa propre progression. Aucune règle n'est imposée directement dans Pokémon.", "muted"))
+            self.save_button.hide()
+            self.launch_button.hide()
         return result
 
     def states(self) -> dict[str, str]:
@@ -436,7 +401,7 @@ class ChallengePage(QWidget):
         self.invalidate()
         game_id = self.game_combo.currentData()
         normal = self.mode_combo.currentData() == "normal"
-        self.rules_table.setEnabled(not normal)
+        self.rule_choices.setEnabled(not normal)
         for rule_id, combo in self.state_controls.items():
             games = self.catalog.rules[rule_id].supported_games
             supported = not games or game_id in games
@@ -566,7 +531,7 @@ class ChallengePage(QWidget):
             for control in controls.values():
                 self.parameter_form.setRowVisible(control, rule_id in active)
                 control.setEnabled(rule_id in active)
-        self.extras_card.setVisible(monotype_active or shiny_active or randomizer_active or bool(active & self.parameter_controls.keys()))
+        self.no_options_label.setVisible(not (monotype_active or shiny_active or randomizer_active or bool(active & self.parameter_controls.keys())))
         self.update_monotype_label()
 
     def generate(self) -> None:
@@ -619,7 +584,7 @@ class ChallengePage(QWidget):
         self.launch_button.setEnabled(True)
         self.show_feedback("Configuration prête. Utilisez cette configuration pour revenir à la création de votre partie."
                            if self.configuration_only else
-                           "Aperçu non enregistré. Sauvegardez pour créer un modèle avec ces règles ; les modèles existants restent inchangés.", success=True)
+                           "Résumé prêt. Enregistrez vos modifications pour les utiliser dans vos prochaines aventures.", success=True)
 
     def _current_preset_id(self) -> str:
         """A modified starting preset becomes custom; no preset is reapplied on restore."""
@@ -647,7 +612,10 @@ class ChallengePage(QWidget):
             # Serialize the displayed challenge once, then verify exactly that
             # payload after the write. Never regenerate a normal default here.
             expected = self.challenge.to_dict()
-            profile = self.profiles.create(name, Challenge.from_dict(expected))
+            if self._editing_profile_id is not None:
+                profile = self.profiles.update_challenge(self._editing_profile_id, name, Challenge.from_dict(expected))
+            else:
+                profile = self.profiles.create(name, Challenge.from_dict(expected))
             verified = self.profiles.load(profile.id)
             if verified.challenge.to_dict() != expected:
                 raise ValueError("La relecture du modèle ne correspond pas à l'aperçu. Vérifiez le modèle créé avant de continuer.")
@@ -655,16 +623,19 @@ class ChallengePage(QWidget):
             LOGGER.warning("Impossible de sauvegarder un profil : %s", type(exc).__name__)
             self.show_feedback(str(exc))
             return
-        self.show_feedback(f"Modèle « {verified.name} » sauvegardé et relu : "
+        self.show_feedback(f"Challenge « {verified.name} » enregistré et relu : "
                            f"{MODE_LABELS.get(verified.challenge.mode, verified.challenge.mode)}, "
-                           f"{len(verified.challenge.active_rules)} règle(s). Chaque sauvegarde crée un modèle distinct.", success=True)
+                           f"{len(verified.challenge.active_rules)} règle(s).", success=True)
         LOGGER.info("Profil vérifié après sauvegarde : id=%s, jeu=%s, mode=%s, règles=%d",
                     verified.id, verified.challenge.game_id, verified.challenge.mode, len(verified.challenge.active_rules))
         self.saved.emit(verified)
+        return verified
 
     def request_launch(self) -> None:
         if self.challenge is not None and not self.configuration_only:
-            self.launch_requested.emit(self.challenge)
+            profile = self.save_profile()
+            if profile is not None:
+                self.start_run_requested.emit(profile)
 
     def load_challenge(self, challenge: Challenge, name: str = "") -> None:
         """Reprendre une configuration crée ensuite une copie, sans écrasement."""
@@ -672,6 +643,8 @@ class ChallengePage(QWidget):
         if errors:
             self.show_feedback("\n".join(errors))
             return
+        self._editing_profile_id = None
+        self.save_button.setText("Enregistrer le challenge")
         self._building = True
         # Optional provenance in settings keeps the V0.1 challenge schema intact.
         # Older profiles or customized presets keep the Custom label; their exact
@@ -713,3 +686,37 @@ class ChallengePage(QWidget):
         self.preview.setPlainText(challenge_summary(challenge, self.catalog))
         self.save_button.setEnabled(True)
         self.launch_button.setEnabled(True)
+        self.steps.setCurrentIndex(0)
+        self._update_step_navigation()
+
+    def load_profile(self, profile) -> None:
+        """Edit an existing identity without copying its historic progression."""
+        errors = self.engine.validate(profile.challenge)
+        if errors:
+            self.show_feedback("\n".join(errors))
+            return
+        self.load_challenge(profile.challenge, profile.name)
+        self._editing_profile_id = profile.id
+        self.name_edit.setText(profile.name)
+        self.save_button.setText("Enregistrer les modifications")
+
+    def reset_for_new(self) -> None:
+        """Begin a fresh reusable configuration, without an edit target."""
+        self._editing_profile_id = None
+        self.name_edit.clear()
+        self.save_button.setText("Enregistrer le challenge")
+        self.monotype_config = None
+        self.randomizer_widget.set_options(RandomizerOptions())
+        self.monotype_starters_check.setChecked(True)
+        self.monotype_prefer_evolutions_check.setChecked(True)
+        for key, control in self.monotype_starter_checks.items():
+            control.setChecked(ADVANCED_DEFAULTS[key])
+        self.shiny_rate_combo.setCurrentIndex(0)
+        for rule_id, controls in self.parameter_controls.items():
+            for key, control in controls.items():
+                control.setValue(self.catalog.rules[rule_id].parameters[key]["default"])
+        self.preset_combo.setCurrentIndex(0)
+        self.apply_preset()
+        self.new_seed()
+        self.steps.setCurrentIndex(0)
+        self._update_step_navigation()

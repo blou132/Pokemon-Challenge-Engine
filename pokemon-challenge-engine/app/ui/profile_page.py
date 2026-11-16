@@ -1,4 +1,4 @@
-"""Gestion secondaire des modèles et accès au suivi historique des profils."""
+"""Espace des challenges réutilisables et préservation du suivi historique."""
 
 from datetime import datetime, timezone
 
@@ -17,10 +17,8 @@ from app.ui.widgets.common import MODE_LABELS, card, label, page_layout
 
 
 class ProfilePage(QWidget):
-    back_requested = Signal()
     create_requested = Signal()
     open_requested = Signal(object)
-    launch_requested = Signal(object)
     changed = Signal()
     start_run_requested = Signal(object)
 
@@ -29,14 +27,11 @@ class ProfilePage(QWidget):
         self.catalog = catalog
         self.manager = manager
         self.selected_profile: Profile | None = None
-        layout = page_layout(self, "Modèles de challenge",
-                             "Préparez des règles réutilisables. Chaque partie créée depuis un modèle conserve sa propre progression dans Mes parties.")
+        layout = page_layout(self, "Challenges",
+                             "Créez vos règles une fois, puis utilisez-les dans de nouvelles aventures.")
         navigation = QHBoxLayout()
-        self.back_button = QPushButton("← Mes parties")
-        self.back_button.clicked.connect(self.back_requested.emit)
-        navigation.addWidget(self.back_button)
         navigation.addStretch()
-        self.create_button = QPushButton("Configurer un modèle")
+        self.create_button = QPushButton("Créer un challenge")
         self.create_button.clicked.connect(self.create_requested.emit)
         navigation.addWidget(self.create_button)
         layout.addLayout(navigation)
@@ -51,19 +46,22 @@ class ProfilePage(QWidget):
         self.warning.hide()
         layout.addWidget(self.warning)
         self.list_widget = QListWidget()
-        self.list_widget.setMinimumHeight(125)
-        self.list_widget.setMaximumHeight(190)
         self.list_widget.currentItemChanged.connect(self.select_profile)
         layout.addWidget(self.list_widget)
         detail, box = card("Configuration sauvegardée")
         self.preview = QTextBrowser()
         self.preview.setMinimumHeight(220)
-        box.addWidget(self.preview)
         actions = QHBoxLayout()
-        self.open_button = QPushButton("Adapter le modèle")
-        self.open_button.setToolTip("Reprendre les réglages puis enregistrer une copie ; le modèle existant est conservé.")
+        self.open_button = QPushButton("Modifier le challenge")
+        self.open_button.setToolTip("Modifier cette configuration. Les aventures déjà créées restent inchangées.")
         self.open_button.clicked.connect(self.open_selected)
         actions.addWidget(self.open_button)
+        self.duplicate_button = QPushButton("Dupliquer")
+        self.duplicate_button.clicked.connect(self.duplicate_selected)
+        actions.addWidget(self.duplicate_button)
+        self.delete_button = QPushButton("Supprimer")
+        self.delete_button.clicked.connect(self.delete_selected)
+        actions.addWidget(self.delete_button)
         self.start_run_button = QPushButton("Créer une partie")
         self.start_run_button.setObjectName("primary")
         self.start_run_button.setToolTip("Créer une aventure avec une copie des règles de ce modèle.")
@@ -72,17 +70,14 @@ class ProfilePage(QWidget):
         actions.addWidget(self.start_run_button)
         actions.addStretch()
         box.addLayout(actions)
+        box.addWidget(self.preview)
         layout.addWidget(detail)
-        self.legacy_toggle = QPushButton("▸ Ancien suivi par profil")
+        self.legacy_toggle = QPushButton("▸ Progression historique du modèle")
         self.legacy_toggle.setCheckable(True)
         layout.addWidget(self.legacy_toggle)
         progress, progress_box = card()
         self.legacy_card = progress
         progress_box.addWidget(label("Ce suivi historique est indépendant de Mes parties. Les anciennes données du profil restent conservées ; elles ne deviennent pas la progression d'une nouvelle partie.", "muted"))
-        self.launch_button = QPushButton("Lancer directement dans DeSmuME")
-        self.launch_button.setToolTip("Lancement historique : ne crée aucune entrée dans Mes parties.")
-        self.launch_button.clicked.connect(self.launch_selected)
-        progress_box.addWidget(self.launch_button)
         progress_box.addWidget(label("Progression manuelle", "sectionTitle"))
         progress_box.addWidget(label("Ces valeurs sont saisies par vous. Le suivi automatique Nuzlocke reste conservé séparément dans ce profil.", "muted"))
         form = QFormLayout()
@@ -108,7 +103,7 @@ class ProfilePage(QWidget):
         progress.hide()
         self.legacy_toggle.toggled.connect(progress.setVisible)
         self.legacy_toggle.toggled.connect(lambda expanded: self.legacy_toggle.setText(
-            ("▾" if expanded else "▸") + " Ancien suivi par profil"))
+            ("▾" if expanded else "▸") + " Progression historique du modèle"))
         layout.addStretch()
         self.refresh()
 
@@ -119,7 +114,7 @@ class ProfilePage(QWidget):
         previous = select_profile_id or (self.selected_profile.id if self.selected_profile else None)
         self.list_widget.clear()
         profiles = self.manager.list_profiles()
-        self.summary.setText(f"{len(profiles)} modèle(s) enregistré(s)" if profiles else "Aucun modèle pour le moment. Configurez un modèle pour préparer des règles réutilisables.")
+        self.summary.setText(f"{len(profiles)} challenge(s) enregistré(s)" if profiles else "Aucun challenge pour le moment. Créez votre première configuration réutilisable.")
         self.warning.setText("\n".join(self.manager.warnings))
         self.warning.setVisible(bool(self.manager.warnings))
         chosen = 0
@@ -134,6 +129,10 @@ class ProfilePage(QWidget):
             self.list_widget.addItem(item)
             if profile.id == previous:
                 chosen = index
+        self.list_widget.ensurePolished()
+        row_height = max(34, self.list_widget.sizeHintForRow(0))
+        self.list_widget.setFixedHeight(min(190, max(44,
+            row_height * len(profiles) + 2 * self.list_widget.frameWidth() + 2)))
         if profiles:
             self.list_widget.setCurrentRow(chosen)
         else:
@@ -143,7 +142,7 @@ class ProfilePage(QWidget):
         self.selected_profile = None
         self.progress_form.setRowVisible(self.level_cap, False)
         self.level_cap.setEnabled(False)
-        for button in (self.open_button, self.launch_button, self.start_run_button, self.progress_button):
+        for button in (self.open_button, self.duplicate_button, self.delete_button, self.start_run_button, self.progress_button):
             button.setEnabled(False)
         if current is None:
             self.preview.setPlainText("Sélectionnez un modèle pour consulter ses règles.")
@@ -167,16 +166,42 @@ class ProfilePage(QWidget):
         self.progress_form.setRowVisible(self.level_cap, cap_active)
         self.level_cap.setEnabled(cap_active)
         self.zones.setText(", ".join(progress["zones"]))
-        for button in (self.open_button, self.launch_button, self.start_run_button, self.progress_button):
+        for button in (self.open_button, self.duplicate_button, self.delete_button, self.start_run_button, self.progress_button):
             button.setEnabled(True)
 
     def open_selected(self) -> None:
         if self.selected_profile:
             self.open_requested.emit(self.selected_profile)
 
-    def launch_selected(self) -> None:
-        if self.selected_profile:
-            self.launch_requested.emit(self.selected_profile.challenge)
+    def duplicate_selected(self) -> None:
+        if self.selected_profile is None:
+            return
+        try:
+            copied = self.manager.duplicate(self.selected_profile.id)
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Challenge non dupliqué", str(exc))
+            return
+        self.refresh(select_profile_id=copied.id)
+        self.changed.emit()
+
+    def delete_selected(self) -> None:
+        if self.selected_profile is None:
+            return
+        selected = self.selected_profile
+        answer = QMessageBox.question(self, "Supprimer le challenge",
+            f"Retirer « {selected.name} » de vos challenges ? Les parties existantes restent inchangées. "
+            "Une copie de récupération du modèle et de son historique sera conservée.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.manager.delete(selected.id)
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Challenge conservé", str(exc))
+            return
+        self.selected_profile = None
+        self.refresh()
+        self.changed.emit()
 
     def save_progress(self) -> None:
         if self.selected_profile is None:

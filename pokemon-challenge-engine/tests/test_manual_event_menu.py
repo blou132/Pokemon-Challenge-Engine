@@ -49,7 +49,7 @@ def test_compact_menu_preserves_existing_commands(page, tmp_path, command):
     page.set_persistent_run(create_run(RunManager(tmp_path / "runs")))
     spy = QSignalSpy(page.run_action_requested)
 
-    assert page.run_bar.findChildren(QPushButton) == [page.manual_actions_button]
+    assert page.run_bar.findChildren(QPushButton) == [page.manual_actions_button, page.customize_button]
     assert page.manual_actions_button.menu() is page.manual_actions_menu
     assert page.manual_actions[command] in page.manual_actions_menu.actions()
     page.manual_actions[command].trigger()
@@ -72,7 +72,8 @@ def test_actions_are_disabled_until_a_run_is_bound_and_after_unbinding(page, tmp
     assert not page.run_bar.isHidden()
     assert page.manual_actions_button.isEnabled()
     for name, action in page.manual_actions.items():
-        assert action.isEnabled() == (bool(rules) if name == "record_rule_event" else True)
+        expected = bool(rules) if name == "record_rule_event" else "permanent_death" in rules if name == "manual_death" else True
+        assert action.isEnabled() is expected
 
     page.set_persistent_run(None)
     assert page.run_bar.isHidden()
@@ -95,7 +96,7 @@ def test_death_tracking_notice_matches_actual_rules_without_manual_capture_or_ba
         automatic = "permanent_death" in rules
         deaths = tracker.active_run.deaths or []
         assert len(deaths) == (1 if automatic else 0)
-        assert not page.death_tracking_label.isHidden()
+        assert page.death_tracking_label.isHidden() is not automatic
         if automatic:
             assert "individu fiable" in page.death_tracking_label.text()
             assert "PV > 0 à 0" in page.death_tracking_label.text()

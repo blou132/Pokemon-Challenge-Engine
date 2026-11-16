@@ -7,7 +7,6 @@ import pytest
 from app.bridge.protocol import ProtocolError, SCRIPT_VERSION, parse_message
 from app.core.pokemon_identity import pokemon_identity
 from test_bridge_protocol import party_message
-from test_lua_gen5_reader import PROFILES, crypt, lua51, scenario, synthetic_slot
 
 
 def identity_message(**changes):
@@ -38,15 +37,6 @@ def test_new_identity_roundtrips_without_a_protocol_bump():
     assert pokemon_identity(result.party[0]) == "gen5:ee123456:abcdef00"
 
 
-def test_current_lua_declares_its_own_version_with_an_older_local_configuration(tmp_path, lua51):
-    from test_lua_bridge import prepare, run_producer
-    bridge, script = prepare(tmp_path)
-    config = bridge.session_dir / "config.lua"
-    config.write_text(config.read_text(encoding="utf-8").replace(SCRIPT_VERSION, '0.3.0'), encoding="utf-8")
-    run_producer(lua51, script, slots=[synthetic_slot(0)])
-    state = bridge.poll()
-    assert state.script_version == SCRIPT_VERSION
-    assert state.connected and state.party[0]["personality_id"] == 0xA3000555
 
 
 @pytest.mark.parametrize("field", ["personality_id", "original_trainer_id"])
@@ -99,35 +89,3 @@ def test_duplicate_individuals_remain_visible_for_run_ambiguity_handling():
 def test_unknown_or_malformed_script_version_is_protocol_error(script):
     with pytest.raises(ProtocolError):
         decode(identity_message(script_version=script))
-
-
-@pytest.mark.parametrize("permutation", range(32))
-def test_lua_reads_unsigned_pid_and_original_trainer_from_every_permutation(lua51, permutation):
-    script = scenario(PROFILES[2], [synthetic_slot(permutation)], after="""
-local result = reader.read_party(memory, profile)
-assert(result.status == 'ok', result.message)
-return string.format('%.0f,%.0f', result.party[1].personality_id, result.party[1].original_trainer_id)
-""")
-    assert lua51.run(script) == f"{0xA3000555 | (permutation << 13)},{0x10EBC6A1}"
-
-
-@pytest.mark.parametrize("pid,trainer", [(0, 0), (0xFFFFFFFF, 0xFFFFFFFF), (0x80000000, 0x80000000)])
-def test_lua_identity_boundaries_survive_encryption(lua51, pid, trainer):
-    # Independent canonical fixture, shuffled according to the actual PID.
-    from test_lua_gen5_reader import PERMUTATIONS
-    canonical = bytearray(128)
-    struct.pack_into("<H", canonical, 0, 498)
-    struct.pack_into("<I", canonical, 4, trainer)
-    checksum = sum(word for (word,) in struct.iter_unpack("<H", canonical)) & 0xFFFF
-    permutation = ((pid >> 13) & 31) % 24
-    physical = b"".join(canonical[index * 32:index * 32 + 32] for index in PERMUTATIONS[permutation])
-    stats = bytearray(84)
-    stats[4] = 5
-    struct.pack_into("<HH", stats, 6, 19, 21)
-    slot = struct.pack("<IHH", pid, 0, checksum) + crypt(physical, checksum) + crypt(stats, pid)
-    script = scenario(PROFILES[2], [slot], after="""
-local result = reader.read_party(memory, profile)
-assert(result.status == 'ok', result.message)
-return string.format('%.0f,%.0f', result.party[1].personality_id, result.party[1].original_trainer_id)
-""")
-    assert lua51.run(script) == f"{pid},{trainer}"

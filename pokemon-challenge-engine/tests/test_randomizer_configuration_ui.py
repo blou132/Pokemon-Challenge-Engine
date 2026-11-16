@@ -18,6 +18,7 @@ from app.services.rom_transformation_service import CATEGORIES, RandomizerOption
 from app.services.randomizer_tool_discovery_service import RandomizerToolDiscovery, RandomizerToolDiscoveryService
 from app.ui.challenge_page import ChallengePage
 from app.ui.widgets.randomizer_configuration import RandomizerConfiguration, RandomizerToolVerificationDialog
+from app.ui.widgets.randomizer_tools import RandomizerToolsPanel
 
 
 @pytest.fixture(scope="module")
@@ -31,6 +32,15 @@ def qt_app():
 def widget(qt_app):
     value = RandomizerConfiguration()
     value.set_context("white", 512)
+    yield value
+    value.close()
+    value.deleteLater()
+    qt_app.processEvents()
+
+
+@pytest.fixture
+def tools_widget(qt_app):
+    value = RandomizerToolsPanel()
     yield value
     value.close()
     value.deleteLater()
@@ -110,92 +120,92 @@ def test_no_category_is_rejected_and_explicit_disable_returns_no_operation(widge
     assert not widget.options_widget.isEnabled()
 
 
-def test_paths_stay_out_of_options_and_verification_is_explicit(widget):
-    spy = QSignalSpy(widget.verify_tool_requested)
+def test_paths_stay_out_of_options_and_verification_is_explicit(widget, tools_widget):
+    spy = QSignalSpy(tools_widget.verify_tool_requested)
     changed = QSignalSpy(widget.changed)
-    widget.set_tool_paths("C:/local/java.exe", "C:/local/PokeRandoZX.jar")
+    tools_widget.set_tool_paths("C:/local/java.exe", "C:/local/PokeRandoZX.jar")
     assert spy.count() == 0 and changed.count() == 0
-    assert widget._tool_state == "unverified"
+    assert tools_widget._tool_state == "unverified"
     assert set(widget.configuration()) == {"kind", "categories", "balanced"}
-    widget.verify_button.click()
+    tools_widget.verify_button.click()
     assert spy.count() == 1
     assert spy.at(0) == ["C:/local/java.exe", "C:/local/PokeRandoZX.jar"]
-    widget.set_tool_status("verified", "Vérifiés")
-    widget.java_edit.setText("C:/different/java.exe")
-    assert widget._tool_state == "unverified"
+    tools_widget.set_tool_status("verified", "Vérifiés")
+    tools_widget.java_edit.setText("C:/different/java.exe")
+    assert tools_widget._tool_state == "unverified"
 
 
-def test_file_picker_cancellation_preserves_user_choice(widget, monkeypatch):
-    widget.set_tool_paths("java.exe", "tool.jar")
+def test_file_picker_cancellation_preserves_user_choice(tools_widget, monkeypatch):
+    tools_widget.set_tool_paths("java.exe", "tool.jar")
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: ("", ""))
-    widget.browse_buttons[0].click()
-    assert widget.tool_paths()["java_path"] == "java.exe"
-    assert widget._tool_state == "unverified"
+    tools_widget.browse_buttons[0].click()
+    assert tools_widget.tool_paths()["java_path"] == "java.exe"
+    assert tools_widget._tool_state == "unverified"
 
 
-def test_checking_prevents_tool_path_changes_and_duplicate_verification(widget):
-    widget.set_tool_paths("java.exe", "tool.jar")
-    widget.set_tool_status("checking", "Vérification…")
-    assert not widget.java_edit.isEnabled()
-    assert not widget.jar_edit.isEnabled()
-    assert not widget.verify_button.isEnabled()
-    assert not widget.discover_button.isEnabled()
-    assert widget.tool_status_label.textFormat() == Qt.TextFormat.PlainText
-    widget.set_tool_status("error", "JAR incompatible")
-    assert widget.verify_button.isEnabled()
-    assert widget.discover_button.isEnabled()
+def test_checking_prevents_tool_path_changes_and_duplicate_verification(tools_widget):
+    tools_widget.set_tool_paths("java.exe", "tool.jar")
+    tools_widget.set_tool_status("checking", "Vérification…")
+    assert not tools_widget.java_edit.isEnabled()
+    assert not tools_widget.jar_edit.isEnabled()
+    assert not tools_widget.verify_button.isEnabled()
+    assert not tools_widget.discover_button.isEnabled()
+    assert tools_widget.tool_status_label.textFormat() == Qt.TextFormat.PlainText
+    tools_widget.set_tool_status("error", "JAR incompatible")
+    assert tools_widget.verify_button.isEnabled()
+    assert tools_widget.discover_button.isEnabled()
 
 
-def test_discovery_is_deferred_until_first_visible_randomizer_panel(widget, qt_app):
-    spy = QSignalSpy(widget.discover_tools_requested)
-    widget.set_auto_discovery_enabled(True)
-    widget.set_tool_paths("chosen-java.exe", "")
+def test_discovery_is_deferred_until_first_visible_randomizer_panel(tools_widget, qt_app):
+    spy = QSignalSpy(tools_widget.discover_tools_requested)
+    tools_widget.set_auto_discovery_enabled(True)
+    tools_widget.set_tool_paths("chosen-java.exe", "")
     qt_app.processEvents()
     assert spy.count() == 0
-    widget.show()
+    tools_widget.show()
     qt_app.processEvents()
     assert spy.count() == 1
     assert spy.at(0) == ["chosen-java.exe", ""]
-    widget.hide()
-    widget.show()
+    tools_widget.hide()
+    tools_widget.show()
     qt_app.processEvents()
     assert spy.count() == 1
-    widget.discover_button.click()
+    tools_widget.discover_button.click()
     assert spy.count() == 2
 
 
-def test_complete_saved_choices_are_not_automatically_probed(widget, qt_app):
-    spy = QSignalSpy(widget.discover_tools_requested)
-    widget.set_tool_paths("invalid-but-saved-java", "invalid-but-saved-jar")
-    widget.set_auto_discovery_enabled(True)
-    widget.show()
+def test_complete_saved_choices_are_not_automatically_probed(tools_widget, qt_app):
+    spy = QSignalSpy(tools_widget.discover_tools_requested)
+    tools_widget.set_tool_paths("invalid-but-saved-java", "invalid-but-saved-jar")
+    tools_widget.set_auto_discovery_enabled(True)
+    tools_widget.show()
     qt_app.processEvents()
     assert spy.count() == 0
-    assert widget.tool_paths() == {"java_path": "invalid-but-saved-java", "jar_path": "invalid-but-saved-jar"}
+    assert tools_widget.tool_paths() == {"java_path": "invalid-but-saved-java", "jar_path": "invalid-but-saved-jar"}
 
 
-def test_historical_configured_only_randomizer_does_not_launch_discovery(widget, qt_app):
-    spy = QSignalSpy(widget.discover_tools_requested)
+def test_historical_configured_only_randomizer_does_not_launch_discovery(widget, qt_app, monkeypatch):
+    monkeypatch.setattr(RandomizerToolDiscoveryService, "discover", lambda *_: pytest.fail("gameplay probed tools"))
     widget.set_options(RandomizerOptions(), enabled=False)
-    widget.set_auto_discovery_enabled(True)
     widget.show()
     qt_app.processEvents()
-    assert spy.count() == 0
+    assert widget.configuration() is None
     widget.enabled_check.setChecked(True)
     qt_app.processEvents()
-    assert spy.count() == 1
+    assert widget.configuration()["kind"] == "zx"
 
 
-def test_pending_auto_discovery_does_not_run_after_panel_is_hidden(widget, qt_app):
-    spy = QSignalSpy(widget.discover_tools_requested)
-    widget.set_auto_discovery_enabled(True)
-    widget.show()
-    widget.hide()
+def test_pending_auto_discovery_does_not_run_after_panel_is_hidden(tools_widget, qt_app):
+    spy = QSignalSpy(tools_widget.discover_tools_requested)
+    tools_widget.set_auto_discovery_enabled(True)
+    tools_widget.show()
+    tools_widget.hide()
     qt_app.processEvents()
     assert spy.count() == 0
 
 
 def test_discovery_uses_worker_and_does_not_write_local_config(page, qt_app, monkeypatch):
+    tools = RandomizerToolsPanel(page.profiles.root.parent, page)
     calls = []
 
     def discover(service, java, jar):
@@ -204,24 +214,25 @@ def test_discovery_uses_worker_and_does_not_write_local_config(page, qt_app, mon
 
     monkeypatch.setattr(RandomizerToolDiscoveryService, "discover", discover)
     monkeypatch.setattr(RandomizerToolStore, "save", lambda *_args: pytest.fail("discovery wrote config"))
-    page.randomizer_widget.set_tool_paths("selected-java", "")
-    page.randomizer_widget.discover_button.click()
+    tools.set_tool_paths("selected-java", "")
+    tools.discover_button.click()
     assert calls == [(page.profiles.root.parent, "selected-java", "", False)]
-    assert page.randomizer_widget.tool_paths() == {"java_path": "selected-java", "jar_path": "detected-jar"}
-    assert page.randomizer_widget._tool_state == "verified"
-    assert "Enregistrez" in page.randomizer_widget.tool_status_label.text()
+    assert tools.tool_paths() == {"java_path": "selected-java", "jar_path": "detected-jar"}
+    assert tools._tool_state == "verified"
+    assert "Enregistrez" in tools.tool_status_label.text()
 
 
 def test_partial_discovery_keeps_explicit_choices_and_unverified_status(page, monkeypatch):
+    tools = RandomizerToolsPanel(page.profiles.root.parent, page)
     def discover(_service, java, jar):
         return RandomizerToolDiscovery(java, "verified-jar", False, "Java choisi non vérifié. Choix conservé.")
 
     monkeypatch.setattr(RandomizerToolDiscoveryService, "discover", discover)
-    page.randomizer_widget.set_tool_paths("missing-java", "")
-    page.randomizer_widget.discover_button.click()
-    assert page.randomizer_widget.tool_paths() == {"java_path": "missing-java", "jar_path": "verified-jar"}
-    assert page.randomizer_widget._tool_state == "unverified"
-    assert "Choix conservé" in page.randomizer_widget.tool_status_label.text()
+    tools.set_tool_paths("missing-java", "")
+    tools.discover_button.click()
+    assert tools.tool_paths() == {"java_path": "missing-java", "jar_path": "verified-jar"}
+    assert tools._tool_state == "unverified"
+    assert "Choix conservé" in tools.tool_status_label.text()
 
 
 def test_worker_dialog_cannot_close_while_verification_is_running(qt_app):
@@ -264,7 +275,8 @@ def test_worker_failure_is_visible_and_does_not_claim_verification(qt_app):
 
 def test_new_configuration_contains_real_requested_transformation_and_unique_seed(page):
     page.randomizer_widget.set_options(RandomizerOptions(("types", "wild"), balanced=True))
-    page.randomizer_widget.set_tool_paths("C:/private/java.exe", "C:/private/tool.jar")
+    tools = RandomizerToolsPanel(page.profiles.root.parent, page)
+    tools.set_tool_paths("C:/private/java.exe", "C:/private/tool.jar")
     page.generate()
     assert page.challenge is not None
     assert page.challenge.settings["rom_transformation"] == {
@@ -335,24 +347,26 @@ def test_saved_randomizer_roundtrip_retains_categories_balancing_and_seed(page, 
 
 
 def test_tool_validation_runs_outside_qt_thread_and_uses_local_store(page, qt_app, monkeypatch):
+    tools = RandomizerToolsPanel(page.profiles.root.parent, page)
     calls = []
     def save(store, java, jar):
         calls.append((store.path, java, jar, QThread.currentThread() == qt_app.thread()))
     monkeypatch.setattr(RandomizerToolStore, "save", save)
-    page.randomizer_widget.set_tool_paths("java.exe", "PokeRandoZX.jar")
-    page.randomizer_widget.verify_button.click()
+    tools.set_tool_paths("java.exe", "PokeRandoZX.jar")
+    tools.verify_button.click()
     assert calls == [(page.profiles.root.parent / "randomizer.local.json", "java.exe", "PokeRandoZX.jar", False)]
-    assert page.randomizer_widget._tool_state == "verified"
-    assert "ROM encore à vérifier" in page.randomizer_widget.tool_status_label.text()
+    assert tools._tool_state == "verified"
+    assert "ROM encore à vérifier" in tools.tool_status_label.text()
 
 
 def test_configuration_editor_without_base_never_guesses_development_directory(qt_app, catalog):
     editor = ChallengePage(catalog, None, configuration_only=True)
+    tools = RandomizerToolsPanel(parent=editor)
     try:
-        editor._verify_randomizer_tools("java.exe", "tool.jar")
+        tools._verify("java.exe", "tool.jar")
         assert editor._randomizer_base_dir is None
-        assert editor.randomizer_widget._tool_state == "error"
-        assert "stockage local" in editor.randomizer_widget.tool_status_label.text()
+        assert tools._tool_state == "error"
+        assert "stockage local" in tools.tool_status_label.text()
     finally:
         editor.close()
         editor.deleteLater()

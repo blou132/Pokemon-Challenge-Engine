@@ -1,8 +1,8 @@
 """Explicit Randomizer settings, separate from local tools and execution."""
-from PySide6.QtCore import QSignalBlocker, QTimer, Signal
+from PySide6.QtCore import QSignalBlocker, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout,
-    QHBoxLayout, QLineEdit, QPushButton, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QGridLayout,
+    QHBoxLayout, QPushButton, QVBoxLayout, QWidget,
 )
 
 from app.services.rom_transformation_service import ADVANCED_DEFAULTS, CATEGORIES, SUPPORTED_CODES, RandomizerOptions, ZX_VERSION
@@ -47,19 +47,11 @@ CATEGORY_NOTES = {
 
 class RandomizerConfiguration(QWidget):
     changed = Signal()
-    verify_tool_requested = Signal(str, str)
-    discover_tools_requested = Signal(str, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._loading = False
-        self._tool_state = "unverified"
         self._game_supported = False
-        self._auto_discovery_enabled = False
-        self._auto_discovery_attempted = False
-        self._discovery_timer = QTimer(self)
-        self._discovery_timer.setSingleShot(True)
-        self._discovery_timer.timeout.connect(self._auto_discover)
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.addWidget(label(f"Randomizer · ZX {ZX_VERSION}", "subtitle"))
@@ -94,7 +86,7 @@ class RandomizerConfiguration(QWidget):
             check.setChecked(ADVANCED_DEFAULTS[key])
             check.toggled.connect(self._options_changed)
             self.advanced_checks[key] = check
-            advanced_grid.addWidget(check, index // 2, index % 2)
+            advanced_grid.addWidget(check, index, 0)
         self.advanced_modes = {}
         mode_choices = {
             "wild_mode": (("Sauvages : rencontres indépendantes", "random"),
@@ -108,7 +100,7 @@ class RandomizerConfiguration(QWidget):
             "evolution_mode": (("Évolutions : randomiser les espèces obtenues", "random"),
                                ("Évolutions : conserver les espèces, corriger les méthodes", "unchanged")),
         }
-        mode_row = (len(ADVANCED_LABELS) + 1) // 2
+        mode_row = len(ADVANCED_LABELS)
         for index, (key, choices) in enumerate(mode_choices.items()):
             combo = QComboBox()
             for title, value in choices:
@@ -137,42 +129,9 @@ class RandomizerConfiguration(QWidget):
         box.addWidget(self.seed_label)
         box.addWidget(self.compatibility_label)
         box.addWidget(self.safety_label)
-        form = QFormLayout()
-        self.java_edit, self.jar_edit = QLineEdit(), QLineEdit()
-        self.java_edit.setPlaceholderText("Exécutable java du JDK 11 ou supérieur")
-        self.jar_edit.setPlaceholderText(f"PokeRandoZX.jar officiel, version {ZX_VERSION}")
-        self.browse_buttons = []
-        for title, edit, pattern in (("Java (local)", self.java_edit, "Exécutable Java (java.exe);;Tous les fichiers (*)"),
-                                     ("ZX (local)", self.jar_edit, "Archive Java (*.jar)")):
-            edit.setMaxLength(4096)
-            edit.textChanged.connect(self._tools_changed)
-            row = QHBoxLayout()
-            row.addWidget(edit, 1)
-            browse = QPushButton("Parcourir…")
-            browse.clicked.connect(lambda _checked=False, target=edit, file_filter=pattern:
-                                   self._browse(target, file_filter))
-            row.addWidget(browse)
-            self.browse_buttons.append(browse)
-            form.addRow(title, row)
-        box.addLayout(form)
-        self.verify_button = QPushButton("Vérifier et enregistrer les outils locaux")
-        self.verify_button.clicked.connect(self._request_verification)
-        self.discover_button = QPushButton("Détecter les outils présents")
-        self.discover_button.clicked.connect(self._request_discovery)
-        self.tool_status_label = label("Outils non vérifiés. Aucun téléchargement automatique.", "muted")
-        box.addWidget(self.discover_button)
-        box.addWidget(self.verify_button)
-        box.addWidget(self.tool_status_label)
-        box.addWidget(label("Ces chemins restent sur cet ordinateur et ne sont jamais ajoutés au modèle de challenge.", "muted"))
         self.enabled_check.toggled.connect(self._options_changed)
         self.set_context(None, None)
         self._options_changed()
-        self._tools_changed()
-
-    def _browse(self, edit, file_filter):
-        filename, _ = QFileDialog.getOpenFileName(self, "Choisir l'outil local", edit.text(), file_filter)
-        if filename:
-            edit.setText(filename)
 
     def _options_changed(self, *_args):
         if not hasattr(self, "advanced_widget"):
@@ -187,39 +146,6 @@ class RandomizerConfiguration(QWidget):
                 self.balanced_check.setChecked(False)
         if not self._loading:
             self.changed.emit()
-        self._schedule_discovery()
-
-    def _tools_changed(self, *_args):
-        self.set_tool_status("unverified", "Outils non vérifiés. La présence d'un chemin ne prouve pas sa compatibilité.")
-
-    def _request_verification(self):
-        paths = self.tool_paths()
-        self.verify_tool_requested.emit(paths["java_path"], paths["jar_path"])
-
-    def set_auto_discovery_enabled(self, enabled: bool):
-        self._auto_discovery_enabled = enabled
-        self._schedule_discovery()
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        self._schedule_discovery()
-
-    def _schedule_discovery(self):
-        if self._auto_discovery_enabled and not self._auto_discovery_attempted and self.isVisible():
-            self._discovery_timer.start(0)
-
-    def _auto_discover(self):
-        if self._auto_discovery_enabled and self.isVisible() and self.enabled_check.isChecked() and \
-                not self._auto_discovery_attempted and not all(self.tool_paths().values()):
-            self._request_discovery()
-
-    def _request_discovery(self):
-        if self._tool_state == "checking":
-            return
-        self._auto_discovery_attempted = True
-        self._discovery_timer.stop()
-        paths = self.tool_paths()
-        self.discover_tools_requested.emit(paths["java_path"], paths["jar_path"])
 
     def options(self) -> RandomizerOptions:
         advanced = None
@@ -264,19 +190,12 @@ class RandomizerConfiguration(QWidget):
             raise ValueError("Jeu non pris en charge par cet adaptateur Randomizer.")
         return {"kind": "zx", **self.options().to_dict()} if self.enabled_check.isChecked() else None
 
-    def tool_paths(self) -> dict:
-        return {"java_path": self.java_edit.text().strip(), "jar_path": self.jar_edit.text().strip()}
-
-    def set_tool_paths(self, java_path: str, jar_path: str):
-        self.java_edit.setText(java_path)
-        self.jar_edit.setText(jar_path)
-
     def set_context(self, game_id, seed):
         code = SUPPORTED_CODES.get(game_id) if isinstance(game_id, str) else None
         self._game_supported = code is not None
         self.compatibility_label.setText(
             f"ROM requise : {code} · FR · révision 0. Compatibilité de la ROM à vérifier avant transformation. "
-            "Le lancement et la lecture Lua nécessitent leur propre validation."
+            "Le suivi de l'équipe dépend des données reçues de melonDS."
             if code else "Jeu non pris en charge par cet adaptateur Randomizer.")
         self.enabled_check.setEnabled(code is not None)
         self.options_widget.setEnabled(self.enabled_check.isChecked() and self._game_supported)
@@ -284,16 +203,6 @@ class RandomizerConfiguration(QWidget):
         self.seed_label.setText(f"Seed du challenge : {seed} · utilisée aussi pour la ROM" if valid_seed else
                                 "Seed du challenge : à définir (entier entre 0 et 9223372036854775807)")
 
-    def set_tool_status(self, state: str, message: str):
-        if state not in {"unverified", "checking", "verified", "error"}:
-            raise ValueError("État de vérification Randomizer inconnu.")
-        self._tool_state = state
-        self.tool_status_label.setText(message)
-        busy = state == "checking"
-        for widget in (self.java_edit, self.jar_edit, *self.browse_buttons):
-            widget.setEnabled(not busy)
-        self.verify_button.setEnabled(not busy and all(self.tool_paths().values()))
-        self.discover_button.setEnabled(not busy)
 
 
 class RandomizerToolVerificationDialog(QDialog):

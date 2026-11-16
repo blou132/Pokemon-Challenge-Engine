@@ -1,134 +1,139 @@
-"""Vérifie les interactions des paramètres et leur disposition sur petit écran."""
+"""Settings expose isolated library/native operations without rewriting old preferences."""
 
-import os
 from dataclasses import replace
-from pathlib import Path
-from unittest.mock import patch
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from threading import Event
 
 import pytest
-from PySide6.QtGui import QFontDatabase
-from PySide6.QtWidgets import QApplication, QScrollArea
+from PySide6.QtCore import QTimer
+from PySide6.QtTest import QSignalSpy
+from PySide6.QtWidgets import QScrollArea
 
 from app.services.config_service import AppConfig, ConfigService
+from app.services.local_storage_service import LocalStorageService
+from app.services.rom_library_service import RomLibraryService
 from app.ui.settings_page import SettingsPage
 from app.ui.theme import STYLESHEET
+from test_run_integration import qt_app, until
 
 
 @pytest.fixture
-def settings(tmp_path: Path, catalog):
-    application = QApplication.instance() or QApplication([])
-    # Le plugin offscreen Windows ne découvre pas toujours les polices système.
-    for font in ("segoeui.ttf", "segoeuib.ttf"):
-        path = Path("C:/Windows/Fonts") / font
-        if path.is_file():
-            QFontDatabase.addApplicationFont(str(path))
-    previous_style = application.styleSheet()
-    application.setStyleSheet(STYLESHEET)
+def settings(qt_app, tmp_path, catalog):
     service = ConfigService(tmp_path / "config.json")
-    page = SettingsPage(service, AppConfig(), catalog.games.values())
-    yield application, page, service
+    config = AppConfig(desmume_path="historical.exe", rom_paths={"white": "historical.nds"})
+    service.save(config)
+    library = RomLibraryService(tmp_path / "library")
+    page = SettingsPage(service, config, catalog.games.values(), library_service=library)
+    until(qt_app, lambda: not page.library_panel.is_busy)
+    yield qt_app, page, service
+    until(qt_app, lambda: not page.library_panel.is_busy and not page.storage_runner.is_busy)
     page.close()
     page.deleteLater()
-    application.processEvents()
-    application.setStyleSheet(previous_style)
+    qt_app.processEvents()
 
 
 @pytest.mark.parametrize("size", [(1110, 680), (1660, 980)])
-def test_settings_scrolls_without_horizontal_clipping(settings, size: tuple[int, int]) -> None:
-    application, page, _ = settings
+def test_all_settings_sections_scroll_without_horizontal_clipping(settings, size):
+    app, page, _ = settings
+    page.setStyleSheet(STYLESHEET)
     page.resize(*size)
     page.show()
-    page.advanced_toggle.click()
-    application.processEvents()
-    scroll = page.findChild(QScrollArea)
-    assert scroll.horizontalScrollBar().maximum() == 0
-    scroll.ensureWidgetVisible(page.save_button)
-    application.processEvents()
-    assert page.save_button.isVisible()
-    location = page.save_button.mapTo(scroll.viewport(), page.save_button.rect().center())
-    assert scroll.viewport().rect().contains(location)
-    assert all(edit.width() > 100 for edit in page.rom_edits.values())
+    for index in range(page.sections.count()):
+        page.sections.setCurrentIndex(index)
+        app.processEvents()
+        scroll = page.sections.currentWidget().findChild(QScrollArea)
+        assert scroll is not None
+        assert scroll.horizontalScrollBar().maximum() == 0
+        assert not page.grab().isNull()
 
 
-def test_save_emits_config_and_persists(settings) -> None:
+def test_four_sections_and_commands_do_not_rewrite_legacy_config(settings):
     _, page, service = settings
-    updates = []
-    page.config_changed.connect(updates.append)
-    page.desmume_edit.setText("D:/Mes jeux/DeSmuME.exe")
-    page.rom_edits["black2"].setText("D:/Mes jeux/Pokemon Noir 2.nds")
-    with patch("app.ui.settings_page.QMessageBox.information") as dialog:
-        page.save_button.click()
-    assert len(updates) == 1
-    assert service.load() == updates[0]
-    assert updates[0].desmume_path == "D:/Mes jeux/DeSmuME.exe"
-    dialog.assert_called_once()
+    before = service.path.read_bytes(), service.path.stat().st_mtime_ns
+    assert [page.sections.tabText(index) for index in range(page.sections.count())] == [
+        "Bibliothèque de jeux", "melonDS", "Données et sauvegardes", "Avancés"]
+    requests = QSignalSpy(page.emulator_settings_requested)
+    changed = QSignalSpy(page.config_changed)
+    for button in page.emulator_buttons.values():
+        button.click()
+    assert [requests.at(index)[0] for index in range(requests.count())] == [
+        "controls", "graphics", "speed", "saves", "diagnostic"]
+    assert changed.count() == 0
+    assert (service.path.read_bytes(), service.path.stat().st_mtime_ns) == before
 
 
-def test_four_gen5_rom_fields_keep_independent_paths(settings):
+def test_save_import_and_diagnostics_are_explicit_requests_only(settings):
     _, page, service = settings
-    assert set(page.rom_edits) == {"black", "white", "black2", "white2"}
-    expected = {game_id: f"D:/ROM/{game_id}.nds" for game_id in page.rom_edits}
-    for game_id, path in expected.items():
-        page.rom_edits[game_id].setText(path)
-    assert page.rom_edits["white"].accessibleName() == "Pokémon Blanc — ROM .nds"
-    assert page.rom_edits["white2"].accessibleName() == "Pokémon Blanc 2 — ROM .nds"
-    with patch("app.ui.settings_page.QMessageBox.information"):
-        page.save_button.click()
-    loaded = service.load().rom_paths
-    assert {game_id: loaded[game_id] for game_id in expected} == expected
-    assert {game_id: path for game_id, path in loaded.items() if game_id not in expected} == {
-        game_id: "" for game_id in ("diamond", "pearl", "platinum", "heartgold", "soulsilver")
-    }
+    before = service.path.read_bytes()
+    imported, detected = QSignalSpy(page.import_save_requested), QSignalSpy(page.detection_requested)
+    page.import_save_button.click()
+    page.detection_button.click()
+    assert imported.count() == detected.count() == 1
+    assert service.path.read_bytes() == before
+    assert not (service.path.parent / "runs").exists()
 
 
-def test_save_error_is_shown_without_signal(settings) -> None:
+def test_refresh_reports_failures_without_stale_ready_or_configuration_changes(settings):
     _, page, service = settings
-    updates = []
-    page.config_changed.connect(updates.append)
-    with patch.object(service, "save", side_effect=ValueError("Écriture impossible")), \
-         patch("app.ui.settings_page.QMessageBox.warning") as dialog:
-        page.save_button.click()
-    assert not updates
-    assert dialog.call_args.args[2] == "Écriture impossible"
+    before = service.path.read_bytes()
+    page.set_detection_state({"emulators": [{"emulator_kind": "melonds"}]})
+    assert page.installation_state.text() == "melonDS prêt"
+    page.set_detection_state({"emulators": [], "warnings": ["Synthetic component missing"],
+                              "game_states": {"white": {"status": "needs_attention"}}})
+    assert "indisponible" in page.installation_state.text()
+    assert "Synthetic component missing" in page.diagnostics.toPlainText()
+    assert "needs_attention" in page.diagnostics.toPlainText()
+    assert service.path.read_bytes() == before
 
 
-def test_test_button_reports_invalid_paths_without_launch_or_save(settings) -> None:
+def test_library_uses_catalog_names_and_covers_all_nine_games(settings, catalog):
     _, page, service = settings
-    with patch("app.ui.settings_page.QMessageBox.warning") as dialog, \
-         patch("app.services.launcher_service.subprocess.Popen") as popen:
-        page.test_button.click()
-    popen.assert_not_called()
-    assert not service.path.exists()
-    assert "DeSmuME" in dialog.call_args.args[2]
-    assert "Pokémon Noir 2" in dialog.call_args.args[2]
-
-
-def test_browse_populates_rom_without_writing(settings) -> None:
-    _, page, service = settings
-    chosen = "D:/ROM/Noir.nds"
-    with patch("app.ui.settings_page.QFileDialog.getOpenFileName", return_value=(chosen, "")):
-        page._browse(page.rom_edits["black"], "rom")
-    assert page.rom_edits["black"].text() == str(Path(chosen))
-    assert not service.path.exists()
-
-
-def test_settings_uses_supported_game_ids_and_names_from_catalog(settings, catalog) -> None:
-    application, _, service = settings
-    supported = replace(catalog.games["black"], id="custom_game", name="Jeu du catalogue")
-    planned = replace(catalog.games["black2"], id="future_game", name="Jeu futur", status="planned")
-    page = SettingsPage(service, AppConfig(), iter([supported, planned]))
+    assert set(page.library_panel.rows) == {game.id for game in catalog.games.values() if game.supports_melonds}
+    assert "Pokémon Blanc" in page.library_panel.rows["white"]["name"].text()
+    alternate = SettingsPage(service, AppConfig(), [replace(catalog.games["white"], name="Jeu du catalogue")])
     try:
-        assert set(page.rom_edits) == {"custom_game"}
-        assert page.rom_edits["custom_game"].accessibleName() == "Jeu du catalogue — ROM .nds"
-        with patch("app.ui.settings_page.LauncherService.validate", return_value=[]) as validate, \
-             patch("app.ui.settings_page.QMessageBox.information") as dialog:
-            page.test_button.click()
-        validate.assert_called_once_with("custom_game")
-        assert "Jeu du catalogue" in dialog.call_args.args[2]
-        assert "Jeu futur" not in dialog.call_args.args[2]
+        assert "Jeu du catalogue" in alternate.library_panel.rows["white"]["name"].text()
+        assert "Parties classiques" == alternate.library_panel.rows["diamond"]["modes"].text()
     finally:
+        alternate.close()
+
+
+def test_storage_measurement_keeps_navigation_responsive_and_defers_close(settings, monkeypatch):
+    app, page, _ = settings
+    entered, release = Event(), Event()
+
+    def held(_service):
+        entered.set()
+        assert release.wait(5), "Test did not release storage measurement"
+        return {"synthetic": {"bytes": 42}}
+
+    monkeypatch.setattr(LocalStorageService, "summary", held)
+    page.show()
+    page.storage_button.click()
+    try:
+        until(app, entered.is_set)
+        tick = []
+        QTimer.singleShot(0, lambda: tick.append(True))
+        until(app, lambda: bool(tick))
+        page.sections.setCurrentIndex(3)
+        assert page.sections.currentIndex() == 3
+        assert not page.storage_button.isEnabled()
         page.close()
-        page.deleteLater()
-        application.processEvents()
+        assert page.isVisible() and page.storage_runner.is_busy
+    finally:
+        release.set()
+        until(app, lambda: not page.storage_runner.is_busy)
+    assert page.storage_button.isEnabled() and "42" in page.storage_label.text()
+
+
+def test_failed_storage_measurement_is_visible_and_can_retry(settings, monkeypatch):
+    app, page, _ = settings
+    monkeypatch.setattr(LocalStorageService, "summary", lambda service: (_ for _ in ()).throw(PermissionError("Synthetic denied")))
+    page.storage_button.click()
+    until(app, lambda: not page.storage_runner.is_busy)
+    assert page.storage_button.isEnabled()
+    assert "Synthetic denied" in page.storage_label.text()
+    monkeypatch.setattr(LocalStorageService, "summary", lambda service: {"bytes": 0})
+    page.storage_button.click()
+    until(app, lambda: not page.storage_runner.is_busy)
+    assert "Synthetic denied" not in page.storage_label.text()
+    assert "0" in page.storage_label.text()

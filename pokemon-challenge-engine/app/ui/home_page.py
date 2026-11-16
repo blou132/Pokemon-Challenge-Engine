@@ -1,11 +1,11 @@
-"""Accueil sobre : jeux disponibles et accès aux parcours principaux."""
+"""Choisir un jeu dans une bibliothèque regroupée par génération."""
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QPushButton, QWidget
+from PySide6.QtWidgets import QPushButton, QWidget
 
-from app import VERSION_LABEL
 from app.core.catalog import Catalog
-from app.ui.widgets.common import INSTALLATION_LABELS, card, label, page_layout
+from app.ui.widgets.common import card, label, page_layout
+from app.ui.widgets.responsive_grid import ResponsiveGrid
 
 
 class HomePage(QWidget):
@@ -15,60 +15,40 @@ class HomePage(QWidget):
     def __init__(self, catalog: Catalog, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.game_states = {}
-        layout = page_layout(self, "À vous de jouer", "Un point de départ pour toutes vos prochaines aventures.")
-        hero, box = card()
-        hero.setObjectName("hero")
-        box.setContentsMargins(30, 28, 30, 28)
-        box.addWidget(label(f"POKEMON CHALLENGE ENGINE   /   {VERSION_LABEL}", "eyebrow"))
-        box.addSpacing(8)
-        box.addWidget(label("Votre prochaine aventure,\nvos propres règles.", "heroTitle"))
-        box.addWidget(label("Créez une partie classique, utilisez un modèle de challenge\nou composez vos propres règles.", "subtitle"))
-        box.addSpacing(12)
-        actions = QHBoxLayout()
-        create = QPushButton("Nouvelle partie  →")
-        create.setObjectName("primary")
-        create.clicked.connect(lambda: self.create_requested.emit("black"))
-        saved = QPushButton("Mes parties")
-        saved.clicked.connect(self.runs_requested)
-        actions.addWidget(create)
-        actions.addWidget(saved)
-        actions.addStretch()
-        box.addLayout(actions)
-        layout.addWidget(hero)
-        layout.addWidget(label("Choisissez votre terrain de jeu", "sectionTitle"))
-        games_row = QGridLayout()
-        games_row.setSpacing(18)
-        for index, game in enumerate(g for g in catalog.games.values() if g.supports_melonds):
-            frame, game_box = card()
-            game_box.addWidget(label(f"0{index + 1}   /   NINTENDO DS", "eyebrow"))
-            game_box.addWidget(label(game.name, "sectionTitle"))
-            game_box.addWidget(label(f"Génération {game.generation}  ·  {game.type_count} types  ·  Prêt à configurer", "muted"))
-            if game.status == "classic_only":
-                game_box.addWidget(label(game.compatibility_summary, "muted"))
-            status = label("Installation · À vérifier", "muted")
-            self.game_states[game.id] = status
-            game_box.addWidget(status)
-            button = QPushButton("Préparer une partie  →")
-            button.clicked.connect(lambda _checked=False, game_id=game.id: self.create_requested.emit(game_id))
-            game_box.addWidget(button)
-            games_row.addWidget(frame, index // 2, index % 2)
-        layout.addLayout(games_row)
-        stats = QHBoxLayout()
-        for value, title, description in [(str(len(catalog.rules)), "Règles configurables", "Obligatoires, possibles ou interdites."), (str(len(catalog.types)), "Types pour votre Monotype", "Une roue animée, un tirage reproductible."), ("100 %", "Préparation locale", "Vos parties restent sur cet ordinateur.")]:
-            frame, stat_box = card()
-            stat_box.addWidget(label(value, "title"))
-            stat_box.addWidget(label(title, "sectionTitle"))
-            stat_box.addWidget(label(description, "muted"))
-            stats.addWidget(frame, 1)
-        layout.addLayout(stats)
-        self.model_count = label("", "subtitle")
+        self.game_cards = {}
+        self.generation_grids = {}
+        layout = page_layout(self, "À vous de jouer", "Choisissez le jeu de votre prochaine aventure.")
+        for generation, caption in ((4, "Génération IV"), (5, "Génération V")):
+            layout.addWidget(label(caption, "sectionTitle"))
+            layout.addWidget(label("Parties classiques" if generation == 4 else
+                                   "Parties classiques et challenges · transformations sur les ROM compatibles", "muted"))
+            grid = ResponsiveGrid()
+            self.generation_grids[generation] = grid
+            for game in catalog.games.values():
+                if game.generation != generation or not game.supports_melonds:
+                    continue
+                frame, box = card()
+                box.setContentsMargins(18, 16, 18, 16)
+                box.addWidget(label(game.name, "sectionTitle"))
+                state = label("Bibliothèque · vérification en cours", "muted")
+                self.game_states[game.id] = state
+                box.addWidget(state)
+                button = QPushButton("Préparer une partie  →")
+                button.clicked.connect(lambda checked=False, game_id=game.id: self.create_requested.emit(game_id))
+                box.addWidget(button)
+                grid.add_card(frame)
+                self.game_cards[game.id] = frame
+            layout.addWidget(grid)
+        layout.addWidget(label("Les challenges Gen IV seront disponibles après validation de leurs lecteurs et transformations.", "muted"))
+        self.model_count = label("", "muted")
         layout.addWidget(self.model_count)
-        layout.addWidget(label(f"{VERSION_LABEL} · Le suivi et les actions disponibles dépendent du moteur et de la partie. Consultez leur état dans Mode Jeu.", "badge"))
         layout.addStretch()
 
     def set_detection_state(self, report):
         for game_id, widget in self.game_states.items():
             state = report.get("game_states", {}).get(game_id, {})
-            widget.setText(INSTALLATION_LABELS.get(state.get("status"), "À vérifier"))
+            status = state.get("status")
+            widget.setText("Dans votre bibliothèque" if status == "ready" else
+                           "À importer" if status == "not_found" else "À vérifier")
             widget.setToolTip(state.get("message", report.get("error", "")))
 

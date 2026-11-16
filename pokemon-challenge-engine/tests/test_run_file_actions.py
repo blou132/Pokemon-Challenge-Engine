@@ -12,7 +12,7 @@ from app.bridge.state import BridgeState
 from app.services.emulator_window_manager import EmulatorWindow, EmulatorWindowManager
 from app.services.game_mode_config import launch_defaults
 from app.services.run_deletion_service import RunDeletionService
-from app.services.run_isolation_service import RunIsolationService
+from app.services.melonds_run_service import MelonDSRunService
 from app.ui.main_window import MainWindow
 from test_game_mode_service import Launcher, Windows, service
 from test_run_integration import create, qt_app, until
@@ -25,6 +25,7 @@ def files_window(qt_app, tmp_path, catalog, monkeypatch):
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[1:]))
     window.test_warnings = warnings
+    monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.No)
     try:
         yield window
     finally:
@@ -128,7 +129,7 @@ def test_delete_confirmation_lists_owned_files_and_preserves_external_references
     assert not window.test_warnings
 
 
-@pytest.mark.parametrize("busy", ["bridge", "emulator", "preparing", "file_worker", "activation"])
+@pytest.mark.parametrize("busy", ["bridge", "emulator", "preparing", "creation", "file_worker", "activation"])
 def test_delete_refuses_busy_session_or_preparation(files_window, tmp_path, catalog, monkeypatch, busy):
     window = files_window
     run = create(window.runs, tmp_path, catalog)
@@ -142,7 +143,7 @@ def test_delete_refuses_busy_session_or_preparation(files_window, tmp_path, cata
     elif busy == "activation":
         window.run_controller.activation_pending = True
     else:
-        runner = window.run_prepare if busy == "preparing" else window.run_files
+        runner = {"preparing": window.run_prepare, "creation": window.create_prepare, "file_worker": window.run_files}[busy]
         runner._thread = object()  # A busy status, without starting a test process.
     try:
         window._manage_run_files(run.run_id, "delete")
@@ -150,7 +151,7 @@ def test_delete_refuses_busy_session_or_preparation(files_window, tmp_path, cata
         assert (window.runs.root / run.run_id / "run.json").read_bytes() == before
     finally:
         window.run_controller.activation_pending = False
-        if busy in {"preparing", "file_worker"}:
+        if busy in {"preparing", "creation", "file_worker"}:
             runner._thread = None
 
 
@@ -185,7 +186,7 @@ def test_worker_running_context_refuses_delete_before_window_status_catches_up(
         assert window.runs.active_id == run.run_id
         assert window.run_controller.active_run.run_id == run.run_id
         assert window.runs.load(run.run_id).run_id == run.run_id
-        assert "Fermez DeSmuME" in window.test_warnings[-1][1]
+        assert "Fermez melonDS" in window.test_warnings[-1][1]
     finally:
         window.run_controller.process_context(False, None)
 
@@ -212,42 +213,44 @@ def test_final_tracking_write_failure_blocks_deletion(
         assert "final write denied" in window.test_warnings[-1][1]
 
 
-def test_cancel_isolation_keeps_active_run_and_original_metadata(
-        files_window, qt_app, tmp_path, catalog, monkeypatch):
+def test_cancel_migration_keeps_active_run_and_original_metadata(
+        files_window, qt_app, tmp_path, catalog, monkeypatch, component):
     window = files_window
     run = create(window.runs, tmp_path, catalog)
     activate(window, qt_app, run)
     before = window.runs.load(run.run_id).to_dict()
+    monkeypatch.setattr("app.services.melonds_runtime.find_installation", lambda base: component)
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
     called = []
-    monkeypatch.setattr(RunIsolationService, "isolate", lambda *args, **kwargs: called.append(args))
-    window._manage_run_files(run.run_id, "isolate")
+    monkeypatch.setattr(MelonDSRunService, "prepare", lambda *args, **kwargs: called.append(args))
+    window._manage_run_files(run.run_id, "melonds")
     assert not window.run_files.is_busy and called == []
     assert window.runs.active_id == run.run_id
     assert window.runs.load(run.run_id).to_dict() == before
 
 
-def test_isolation_worker_receives_exact_run_and_explicit_import_then_resumes_it(
-        files_window, qt_app, tmp_path, catalog, monkeypatch):
+def test_migration_worker_receives_exact_run_and_explicit_migration_then_resumes_it(
+        files_window, qt_app, tmp_path, catalog, monkeypatch, component):
     window = files_window
     run = create(window.runs, tmp_path, catalog)
     run.save_path = str(tmp_path / "chosen.dsv")
     window.runs.save(run)
     activate(window, qt_app, run)
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr("app.services.melonds_runtime.find_installation", lambda base: component)
     calls, resumed = [], []
     main_thread = get_ident()
 
-    def isolate(isolation, selected, **kwargs):
-        calls.append((get_ident(), isolation.manager.active_id, selected.run_id, kwargs))
+    def prepare(migration, selected, executable, **kwargs):
+        calls.append((get_ident(), migration.manager.active_id, selected.run_id, executable, kwargs))
         return selected
 
-    monkeypatch.setattr(RunIsolationService, "isolate", isolate)
+    monkeypatch.setattr(MelonDSRunService, "prepare", prepare)
     monkeypatch.setattr(window, "resume_run", resumed.append)
-    window._manage_run_files(run.run_id, "isolate")
+    window._manage_run_files(run.run_id, "melonds")
     until(qt_app, lambda: bool(resumed) and not window.run_files.is_busy)
     assert calls[0][0] != main_thread and calls[0][1] is None
-    assert calls[0][2:] == (run.run_id, {"import_save": run.save_path, "import_states": True})
+    assert calls[0][2:] == (run.run_id, component, {"migrate": True})
     assert resumed == [run.run_id]
     assert not window.test_warnings
 
@@ -258,14 +261,14 @@ def test_change_game_offer_is_nonmodal_and_cancel_never_closes_emulator(files_wi
     monkeypatch.setattr(window, "_begin_switch", closed.append)
     window._offer_session_switch("synthetic-request")
     assert window._switch_dialog.isVisible()
-    assert "Aucune fermeture forcée" in window._switch_dialog.informativeText()
+    assert "fermeture normale de melonDS" in window._switch_dialog.informativeText()
     assert closed == []
     cancel = next(button for button in window._switch_dialog.buttons() if button.text() == "Annuler")
     cancel.click()
     assert closed == [] and window._switch_target is None
 
 
-def test_change_game_waits_for_owned_emulator_then_lua_before_resuming(files_window, monkeypatch):
+def test_change_game_waits_for_owned_emulator_then_bridge_before_resuming(files_window, monkeypatch):
     window = files_window
     window._requested_run_id = "black2-target"
     calls = []
@@ -276,7 +279,7 @@ def test_change_game_waits_for_owned_emulator_then_lua_before_resuming(files_win
     window.bridge_controller.state = BridgeState(status="receiving")
 
     def stop_bridge():
-        calls.append("stop_lua")
+        calls.append("stop_bridge")
         window.bridge_controller.state = BridgeState()
 
     monkeypatch.setattr(window.bridge_controller, "stop", stop_bridge)
@@ -290,14 +293,14 @@ def test_change_game_waits_for_owned_emulator_then_lua_before_resuming(files_win
     assert window._switch_target == "black2-target"
     state.running = False
     window._continue_switch()
-    assert calls[-2:] == ["poll", "stop_lua"]
+    assert calls[-2:] == ["poll", "stop_bridge"]
     window._continue_switch()
     assert calls[-3:] == [("process", (False, None)), "detach", ("resume", "black2-target")]
     assert window._switch_target is None and not window._switch_timer.isActive()
 
 
-@pytest.mark.parametrize("emulator_name", ["DeSmuME", "melonDS"])
-def test_change_game_timeout_keeps_previous_emulator_and_does_not_resume(files_window, monkeypatch, emulator_name):
+def test_change_game_timeout_keeps_previous_emulator_and_does_not_resume(files_window, monkeypatch):
+    emulator_name = "melonDS"
     window = files_window
     window._requested_run_id = "black2-target"
     calls = []
@@ -359,10 +362,16 @@ def test_close_backup_is_recorded_for_old_active_run_while_next_run_is_requested
     window._run_action(second.run_id, "record_backup", {"payload": {"reason": "close"}})
     resumed = []
     monkeypatch.setattr(window, "resume_run", resumed.append)
-    monkeypatch.setattr(mode.service, "request_close", lambda: setattr(process, "code", 0))
+    commands = []
+    def native_close(command, parameters):
+        commands.append((command, parameters))
+        process.code = 0
+    mode.service.native_commands = SimpleNamespace(refresh=lambda: {"capabilities": ["close"]}, request=native_close)
+
     window._begin_switch(second.run_id)
     window._continue_switch()
     assert resumed == [second.run_id]
+    assert commands == [("close", {})]
     saved = window.runs.load(first.run_id)
     backups = [event for event in saved.history if event["type"] == "backup_created"]
     assert len(backups) == 1 and backups[0]["source"] == "system"
@@ -377,64 +386,81 @@ def test_close_backup_is_recorded_for_old_active_run_while_next_run_is_requested
     assert not window.test_warnings
 
 
-def legacy_without_launch_profile(window, app):
-    """Use real preparation and Qt workers over a bounded, missing installation."""
+def test_legacy_null_launch_profile_requires_explicit_migration_and_cancel_keeps_files(
+        files_window, qt_app, monkeypatch, component):
+    window = files_window
     run = window.runs.create("Ancienne partie sans configuration", "white")
-    assert run.launch_profile is None
-    window._setup_service = SimpleNamespace(
-        health_check=lambda *args, **kwargs: {"ready": False, "launch_ready": False, "issues": ["Installation synthétique absente"]},
-        automatic_setup=lambda **kwargs: {"game_states": {"white": {"status": "not_found", "message": "ROM absente"}},
-                                          "games": [], "emulators": []})
+    path = window.runs.root / run.run_id / "run.json"
+    before = path.read_bytes()
+    questions, preparations = [], []
+    monkeypatch.setattr("app.services.melonds_runtime.find_installation", lambda base: component)
+    def decline(*args, **kwargs):
+        questions.append(args[1])
+        return QMessageBox.StandardButton.No
+    monkeypatch.setattr(QMessageBox, "question", decline)
+    monkeypatch.setattr(MelonDSRunService, "prepare", lambda *args, **kwargs: preparations.append(args))
     window.resume_run(run.run_id)
-    until(app, lambda: window.game_mode_window is not None and window.game_mode_window.persistent_run is not None
-          and window.game_mode_window.persistent_run.run_id == run.run_id)
-    return run, window.game_mode_window
+    qt_app.processEvents()
+    assert questions == ["Copier cette aventure vers melonDS ?"]
+    assert preparations == []
+    assert window.game_mode_window is None
+    assert not window.run_prepare.is_busy
+    assert window.run_controller.active_run is None
+    assert path.read_bytes() == before
 
 
-def test_legacy_null_launch_profile_resumes_and_live_callbacks_keep_defaults(
-        files_window, qt_app):
+def test_legacy_null_launch_profile_without_component_never_prepares_or_launches(files_window, monkeypatch):
     window = files_window
-    run, mode = legacy_without_launch_profile(window, qt_app)
-    assert mode.launch_options("white") == launch_defaults("white", window.config, window.base_dir)
-    assert mode.persistent_run.launch_profile is None
-    mode._game_changed("white")
-    mode.refresh_run()
-    window._run_changed(window.run_controller.active_run, window.run_controller.state)
-    installation_requests = []
-    mode.installation_requested.disconnect(window.open_installation)
-    mode.installation_requested.connect(lambda: installation_requests.append(True))
-    mode.launch_game("white")
-    until(qt_app, lambda: bool(installation_requests) and not mode.play_runner.is_busy)
-    assert "Installation à vérifier" in mode.page.status_label.text()
-    assert window.runs.load(run.run_id).launch_profile is None
-    assert not mode.service.state.running and mode.service.process is None
+    run = window.runs.create("Ancienne partie sans configuration", "white")
+    path = window.runs.root / run.run_id / "run.json"
+    before = path.read_bytes()
+    monkeypatch.setattr("app.services.melonds_runtime.find_installation", lambda base: None)
+    window.resume_run(run.run_id)
+    assert window.game_mode_window is None and not window.run_prepare.is_busy
+    assert window.run_controller.active_run is None
+    assert "composant melonDS" in window.test_warnings[-1][1]
+    assert path.read_bytes() == before
+
+
+def test_unknown_file_action_does_not_read_or_modify_disk(files_window, monkeypatch):
+    window = files_window
+    def forbidden(*args):
+        pytest.fail("An unknown file action must not read a run or start a worker")
+    monkeypatch.setattr(window.runs, "load", forbidden)
+    monkeypatch.setattr(window.run_files, "start", forbidden)
+    window._manage_run_files("unvalidated-id", "isolate")
+    assert "inconnue" in window.statusBar().currentMessage()
     assert not window.test_warnings
 
 
-def test_legacy_null_launch_profile_accepts_ready_result_before_launching(
-        files_window, qt_app, monkeypatch):
+def test_creation_start_during_delete_confirmation_preserves_adventure(
+        files_window, qt_app, tmp_path, catalog, monkeypatch):
     window = files_window
-    run, mode = legacy_without_launch_profile(window, qt_app)
-    options = launch_defaults("white", window.config, window.base_dir)
-    options["lua_connection"] = "manual"
-    launches = []
-    monkeypatch.setattr(mode, "_launch_process", lambda *args, **kwargs: launches.append((args, kwargs)))
-    mode._play_prepared({"run_id": run.run_id, "game_id": "white", "profile": options,
-                         "rom_fingerprint": None, "health": {"ready": True, "issues": []}})
-    until(qt_app, lambda: bool(launches))
-    assert launches == [(('white',), {"prepare_lua": True})]
-    assert window.runs.load(run.run_id).launch_profile == options
-    assert mode.persistent_run.run_id == run.run_id
-    assert not window.test_warnings
+    run = create(window.runs, tmp_path, catalog)
+    path = window.runs.root / run.run_id / "run.json"
+    before = path.read_bytes()
+    def answer(dialog):
+        window.create_prepare._thread = object()
+        return QMessageBox.StandardButton.Yes
+    monkeypatch.setattr(QMessageBox, "exec", answer)
+    try:
+        window._manage_run_files(run.run_id, "delete")
+        until(qt_app, lambda: not window.run_files.is_busy and bool(window.test_warnings))
+        assert "suppression annulée" in window.test_warnings[-1][1]
+        assert path.read_bytes() == before
+    finally:
+        window.create_prepare._thread = None
 
 
-def test_graceful_close_targets_only_the_process_owned_by_game_mode(service, monkeypatch):
+def test_graceful_close_uses_native_command_of_owned_process(service, monkeypatch):
     process = service.launch("white")
     calls = []
-    monkeypatch.setattr(service.windows, "request_close", lambda pid, **kwargs: calls.append((pid, kwargs)), raising=False)
+    service.native_commands = SimpleNamespace(refresh=lambda: {"capabilities": ["close"]},
+        request=lambda command, parameters: calls.append((command, parameters)))
     service.request_close()
-    assert calls == [(process.pid, {"executable": service._run_options["emulator_path"]})]
+    assert calls == [("close", {})]
     assert process.poll() is None and service.state.running
+    assert service.state.command_pending
 
 
 def test_graceful_close_refuses_mismatched_process_identity(service, monkeypatch):

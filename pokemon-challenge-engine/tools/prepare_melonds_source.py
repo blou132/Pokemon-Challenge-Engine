@@ -78,6 +78,58 @@ def patch_commands(source: Path, project: Path = PROJECT) -> None:
         shutil.copy2(project / "native/melonds" / name, target / name)
 
 
+def patch_display(source: Path, project: Path = PROJECT) -> None:
+    """Export real native frames and consume leased input without a game window."""
+    target = Path(source) / "src/frontend/qt_sdl"
+
+    def replace(name, before, after):
+        path = target / name
+        original = path.read_bytes()
+        newline = b"\r\n" if b"\r\n" in original else b"\n"
+        old, new = (value.encode().replace(b"\n", newline) for value in (before, after))
+        if original.count(old) != 1:
+            raise ValueError(f"Point d'insertion de l'affichage melonDS inattendu : {name}")
+        path.write_bytes(original.replace(old, new))
+
+    shutil.copy2(project / "native/melonds/PCEDisplay.h", target / "PCEDisplay.h")
+    replace("EmuInstance.h", '#include "PCEInputPulse.h"', '#include "PCEInputPulse.h"\n#include "PCEDisplay.h"')
+    replace("EmuInstance.h", "    PCEInputPulse pceInputPulse;", "    PCEInputPulse pceInputPulse;\n    PCEDisplay::Host pceDisplay;")
+    replace("Window.cpp", "    show();\n\n    panel = nullptr;", "    if (!PCEDisplay::Embedded()) show();\n\n    panel = nullptr;")
+    replace("Window.cpp", "void MainWindow::toggleFullscreen()\n{", "void MainWindow::toggleFullscreen()\n{\n    if (PCEDisplay::Embedded()) return;")
+    replace("main.cpp", "    MelonApplication melon(argc, argv);", "    MelonApplication melon(argc, argv);\n    if (PCEDisplay::Embedded()) melon.setQuitOnLastWindowClosed(false);")
+    replace("VideoSettingsDialog.cpp", "    ui->cbGLDisplay->setEnabled(softwareRenderer);", "    ui->cbGLDisplay->setEnabled(softwareRenderer && !PCEDisplay::Embedded());\n"
+            "    if (PCEDisplay::Embedded()) {\n"
+            "        ui->rb3DOpenGL->setEnabled(false); ui->rb3DCompute->setEnabled(false);\n"
+            "        ui->rb3DSoftware->setToolTip(\"PCE integrated display currently uses the software renderer.\");\n"
+            "    }")
+    replace("Window.cpp", "    hasOGL = globalCfg.GetBool(\"Screen.UseGL\") ||",
+            "    if (PCEDisplay::Embedded()) { globalCfg.SetBool(\"Screen.UseGL\", false); globalCfg.SetInt(\"3D.Renderer\", 0); }\n"
+            "    hasOGL = globalCfg.GetBool(\"Screen.UseGL\") ||")
+    replace("Window.cpp", '    pauseOnLostFocus = globalCfg.GetBool("PauseLostFocus");',
+            '    pauseOnLostFocus = !PCEDisplay::Embedded() && globalCfg.GetBool("PauseLostFocus");')
+    replace("EmuThread.cpp", "            emuInstance->nds->SetKeyMask(emuInstance->pceInputPulse.apply(emuInstance->inputMask, SDL_GetTicks64()));\n\n"
+            "            if (emuInstance->isTouching)\n"
+            "                emuInstance->nds->TouchScreen(emuInstance->touchX, emuInstance->touchY);\n"
+            "            else\n                emuInstance->nds->ReleaseScreen();",
+            "            const bool embedded = PCEDisplay::Embedded();\n"
+            "            const auto pceInput = emuInstance->pceDisplay.readInput();\n"
+            "            const auto keyMask = embedded ? (pceInput.active ? emuInstance->inputMask & (~pceInput.mask & 0xFFF) : 0xFFF) : emuInstance->inputMask;\n"
+            "            emuInstance->nds->SetKeyMask(emuInstance->pceInputPulse.apply(keyMask, SDL_GetTicks64()));\n"
+            "            if (embedded) {\n"
+            "                if (pceInput.active && pceInput.touch) emuInstance->nds->TouchScreen(pceInput.x, pceInput.y);\n"
+            "                else emuInstance->nds->ReleaseScreen();\n"
+            "            } else if (emuInstance->isTouching)\n"
+            "                emuInstance->nds->TouchScreen(emuInstance->touchX, emuInstance->touchY);\n"
+            "            else\n                emuInstance->nds->ReleaseScreen();")
+    replace("EmuThread.cpp", "                PCEBridge::PublishFrame(*emuInstance->nds, emuInstance->getInstanceID());",
+            "                PCEBridge::PublishFrame(*emuInstance->nds, emuInstance->getInstanceID());\n"
+            "                if (embedded && emuInstance->getInstanceID() == 0) {\n"
+            "                    const int front = emuInstance->nds->GPU.FrontBuffer;\n"
+            "                    emuInstance->pceDisplay.publish(emuInstance->pceRomHash,\n"
+            "                        emuInstance->nds->GPU.Framebuffer[front][0].get(), emuInstance->nds->GPU.Framebuffer[front][1].get());\n"
+            "                }")
+
+
 def prepare(source: Path, project: Path = PROJECT) -> None:
     source = Path(source).resolve()
     revision = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
@@ -121,15 +173,17 @@ def prepare(source: Path, project: Path = PROJECT) -> None:
     thread.write_bytes(patched)
     patch_qt5_metatypes(source)
     patch_commands(source, project)
+    patch_display(source, project)
     manifest = {
         "bridge_version": "1.1-pce.2", "upstream_revision": UPSTREAM_REVISION,
         "upstream_release": "https://github.com/melonDS-emu/melonDS/releases/tag/1.1",
         "license": "GPL-3.0-or-later", "read_only": False, "memory_reader_read_only": True,
         "transport": "atomic-file-v1", "ram_writes": False, "gdb_enabled": False,
         "commands": "session-mailbox-v1", "state_api": "native-serialized",
+        "display": "windows-framebuffer-v1", "embedded_renderer": "software",
         "source_files": {name: hashlib.sha256((project / name).read_bytes()).hexdigest() for name in (
             "native/melonds/PCEBridge.h", "native/melonds/PCECommands.h",
-            "native/melonds/PCEWindowCommands.h", "native/melonds/PCEInputPulse.h", "tools/prepare_melonds_source.py",
+            "native/melonds/PCEWindowCommands.h", "native/melonds/PCEInputPulse.h", "native/melonds/PCEDisplay.h", "tools/prepare_melonds_source.py",
             "data/memory_profiles.json", "data/tracking_profiles.json")},
     }
     (source / "pce-source.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

@@ -1,90 +1,79 @@
-"""Qt controls/display pages against synthetic configurations."""
-
-import os
-from pathlib import Path
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+"""Native settings require a live identified session and explicit commands."""
+from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QKeySequence
-from PySide6.QtTest import QSignalSpy
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QMessageBox
 
-from app.services.emulator_capabilities import EmulatorCapabilities
-from app.services.emulator_settings_service import DEFAULT_CONTROLS, SettingsSnapshot
-from app.ui.controls_page import ControlsPage
-from app.ui.graphics_page import GraphicsPage
+from app.services.game_mode_service import RunState
+from app.ui.melonds_controls_page import MelonDSControlsPage
+from test_run_integration import qt_app
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    return QApplication.instance() or QApplication([])
-
-
-class FakeSettings:
-    def __init__(self, known=True):
-        self.known = known
-        self.applied = []
-
-    def inspect(self):
-        return SettingsSnapshot(EmulatorCapabilities(known_build=self.known), Path("desmume.ini"),
-            DEFAULT_CONTROLS if self.known else {}, {"FastForward": 9, "Pause": 19},
-            {"internal_resolution": 1, "vsync": 0, "output_filter": 0, "aspect_ratio": 1,
-             "integer_scaling": 0, "layout": 0, "rotation": 0} if self.known else {})
-
-    def apply(self, **changes):
-        self.applied.append(changes)
-        from app.services.emulator_settings_service import SettingsChange
-        return SettingsChange(Path("desmume.ini.pce-backup"))
-
-
-def test_reset_only_changes_draft_and_export_preserves_modified_hotkeys(qt_app, tmp_path):
-    fake = FakeSettings()
-    page = ControlsPage(fake, tmp_path / "controls.local.json")
-    assert not page.hotkey_boxes["IncreaseSpeed"].isEnabled()
-    page.reset_controls()
-    assert not fake.applied
-    page._export()
-    assert fake.applied[0]["controls"] == DEFAULT_CONTROLS
-    assert fake.applied[0]["hotkeys"] is None
+@pytest.fixture
+def settings(qt_app):
+    calls = []
+    service = SimpleNamespace(state=RunState(running=True, native_controls=True),
+        request_native=lambda *args: calls.append(args),
+        request_speed=lambda *args: calls.append(("speed", *args)),
+        request_state=lambda *args: calls.append(args))
+    page = MelonDSControlsPage(service)
+    yield page, service, calls
     page.close()
+    page.deleteLater()
+    qt_app.processEvents()
 
 
-def test_unknown_emulator_hides_unverified_graphics_and_disables_export(qt_app, tmp_path):
-    fake = FakeSettings(False)
-    controls = ControlsPage(fake, tmp_path / "controls.local.json")
-    graphics = GraphicsPage(fake)
-    assert not controls.export_button.isEnabled()
-    assert graphics.panel.isHidden()
-    assert "pas une configuration détectée" in controls.status.text()
-    controls.close()
-    graphics.close()
+@pytest.mark.parametrize("changes", [{"running": False}, {"native_controls": False}, {"command_pending": True}])
+def test_unavailable_or_pending_native_commands_cannot_be_sent(settings, changes):
+    page, service, calls = settings
+    service.state = replace(service.state, **changes)
+    page.refresh()
+    for button in page.buttons:
+        assert not button.isEnabled()
+        button.click()
+    assert calls == []
 
 
-def test_preset_is_draft_until_explicit_apply(qt_app):
-    fake = FakeSettings()
-    page = GraphicsPage(fake)
-    page.set_preset("hd")
-    assert fake.applied == []
-    page._apply()
-    assert fake.applied[0]["graphics"]["internal_resolution"] == 2
-    page.close()
+def test_screen_layout_is_a_draft_until_explicit_application(settings):
+    page, service, calls = settings
+    page.layout_combo.setCurrentIndex(2)
+    assert calls == []
+    next(button for button in page.buttons if button.text() == "Appliquer la disposition").click()
+    assert calls == [("screen_layout", {"value": 2})]
+    assert service.state.confirmed_speed is None
 
 
-def test_app_shortcuts_refuse_conflicts_and_emit_config(qt_app, tmp_path):
-    page = ControlsPage(FakeSettings(), tmp_path / "controls.local.json")
-    spy = QSignalSpy(page.app_shortcuts_changed)
-    page.set_app_shortcuts({"fullscreen": "Ctrl+F", "game_mode": "Ctrl+F"})
-    page._save_shortcuts()
-    assert spy.count() == 0
-    page.set_app_shortcuts({"fullscreen": "X"})
-    page._save_shortcuts()
-    assert spy.count() == 0
-    page.set_app_shortcuts({"fullscreen": "Up"})
-    page._save_shortcuts()
-    assert spy.count() == 0
-    page.set_app_shortcuts({"fullscreen": "Ctrl+F", "game_mode": "Ctrl+G"})
-    page._save_shortcuts()
-    assert spy.count() == 1
-    page.close()
+def test_native_settings_are_scoped_requests_and_do_not_claim_speed_confirmation(settings):
+    page, service, calls = settings
+    next(button for button in page.buttons if "clavier" in button.text()).click()
+    next(button for button in page.buttons if "graphismes" in button.text()).click()
+    next(button for button in page.buttons if button.text() == "x4").click()
+    assert calls == [("input_settings", None), ("video_settings", None), ("speed", "x4")]
+    assert service.state.confirmed_speed is None
+
+
+@pytest.mark.parametrize("command", ["save_state", "load_state"])
+def test_state_action_needs_confirmation_defaulting_to_no(settings, monkeypatch, command):
+    page, service, calls = settings
+    answers = []
+
+    def no(*args):
+        answers.append(args)
+        return QMessageBox.StandardButton.No
+
+    monkeypatch.setattr(QMessageBox, "question", no)
+    page._state(command)
+    assert calls == [] and answers[0][4] == QMessageBox.StandardButton.No
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    page.slot.setCurrentIndex(2)
+    page._state(command)
+    assert calls == [(command, 3)]
+
+
+def test_failed_native_command_stays_visible_without_success_claim(settings):
+    page, service, calls = settings
+    service.request_native = lambda *args: (_ for _ in ()).throw(ValueError("Synthetic stale identity"))
+    page._request("input_settings")
+    assert "Synthetic stale identity" in page.status_label.text()
+    assert calls == [] and service.state.confirmed_speed is None

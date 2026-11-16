@@ -10,7 +10,7 @@ from app.services.config_service import _strict_pairs
 from app.services.discovery_safety import file_hash, local_path
 from app.services.run_isolation_service import _regular
 
-CAPABILITIES = frozenset({"speed", "save_state", "load_state", "input_settings", "video_settings", "screen_layout", "input_pulse"})
+CAPABILITIES = frozenset({"speed", "save_state", "load_state", "input_settings", "video_settings", "screen_layout", "input_pulse", "close"})
 ERRORS = {
     "expired": "La commande a expiré sans être exécutée.",
     "cartridge_changed": "La cartouche a changé ; relancez cette partie depuis PCE.",

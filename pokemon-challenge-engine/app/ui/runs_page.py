@@ -10,7 +10,7 @@ from app.ui.run_dialogs import (
     RunDetailsDialog, STATUS_LABELS, active_deaths, badges_text, display_date,
     display_duration, rule_names, zone_name,
 )
-from app.ui.widgets.common import INSTALLATION_LABELS, card, label, page_layout
+from app.ui.widgets.common import card, label, page_layout
 
 
 class RunCard(QWidget):
@@ -50,7 +50,7 @@ class RunCard(QWidget):
         self.rules_label = label(" · ".join(rule_names(run, catalog)) or "Classique · aucune règle", "muted")
         box.addWidget(self.rules_label)
         actions = QHBoxLayout()
-        self.resume_button = QPushButton("Reprendre")
+        self.resume_button = QPushButton("Jouer" if not run.last_played_at else "Reprendre")
         self.resume_button.setObjectName("primary")
         self.resume_button.setEnabled(run.status in ("preparing", "active"))
         self.resume_button.setToolTip("Reprend cette partie et vérifie son environnement de jeu." if self.resume_button.isEnabled()
@@ -66,7 +66,6 @@ class RunCard(QWidget):
 
 class RunsPage(QWidget):
     new_requested = Signal()
-    models_requested = Signal()
     installation_requested = Signal()
     detection_requested = Signal()
     resume_requested = Signal(str)
@@ -93,10 +92,6 @@ class RunsPage(QWidget):
         self.new_button.setObjectName("primary")
         self.new_button.clicked.connect(self.new_requested)
         row.addWidget(self.new_button)
-        self.models_button = QPushButton("Modèles de challenge")
-        self.models_button.setToolTip("Gérer les configurations réutilisables pour vos prochaines parties.")
-        self.models_button.clicked.connect(self.models_requested)
-        row.addWidget(self.models_button)
         refresh = QPushButton("Actualiser")
         refresh.clicked.connect(self.refresh)
         row.addWidget(refresh)
@@ -104,25 +99,17 @@ class RunsPage(QWidget):
         self.creation_feedback = label("", "success")
         self.creation_feedback.hide()
         layout.addWidget(self.creation_feedback)
-        installation, installation_box = card()
         installation_row = QHBoxLayout()
-        self.installation_label = label("Installation · Recherche automatique au démarrage", "muted")
+        self.installation_label = QPushButton("Bibliothèque · Vérification en cours…")
+        self.installation_label.setObjectName("librarySummary")
+        self.installation_label.setToolTip("Ouvrir la bibliothèque et son diagnostic")
+        self.installation_label.clicked.connect(self.installation_requested)
         installation_row.addWidget(self.installation_label, 1)
-        self.diagnostic_button = QPushButton("Installation && diagnostic")
-        self.diagnostic_button.clicked.connect(self.installation_requested)
-        installation_row.addWidget(self.diagnostic_button)
-        self.detect_button = QPushButton("Relancer la recherche")
+        self.detect_button = QPushButton("Vérifier")
+        self.detect_button.setToolTip("Vérifier les jeux disponibles et melonDS")
         self.detect_button.clicked.connect(self.detection_requested)
         installation_row.addWidget(self.detect_button)
-        installation_box.addLayout(installation_row)
-        self.installation_games = {}
-        games_grid = QGridLayout()
-        for index, game in enumerate(game for game in catalog.games.values() if game.supports_melonds):
-            status = label(f"{game.name} · À vérifier", "muted")
-            self.installation_games[game.id] = status
-            games_grid.addWidget(status, index // 2, index % 2)
-        installation_box.addLayout(games_grid)
-        layout.addWidget(installation)
+        layout.addLayout(installation_row)
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText("Rechercher une partie par son nom")
         self.search_edit.setClearButtonEnabled(True)
@@ -173,16 +160,16 @@ class RunsPage(QWidget):
         self.detect_button.setEnabled(not busy)
         self.new_button.setEnabled(not busy)
         if busy:
-            self.installation_label.setText("Recherche automatique de votre installation…")
+            self.installation_label.setText("Bibliothèque · Vérification en cours…")
 
     def set_detection_state(self, report):
-        self.installation_label.setText("Installation PCE · Prête" if report.get("ready") else
-                                       report.get("error") or "Installation · Consultez l'état de chaque jeu")
-        for game_id, widget in self.installation_games.items():
-            state = report.get("game_states", {}).get(game_id, {})
-            widget.setText(f"{self.catalog.games[game_id].name} · " +
-                           INSTALLATION_LABELS.get(state.get("status"), "À vérifier"))
-            widget.setToolTip(state.get("message", report.get("error", "")))
+        states = report.get("game_states", {})
+        available = sum(states.get(game.id, {}).get("status") == "ready"
+                        for game in self.catalog.games.values() if game.supports_melonds)
+        ready = any(item.get("emulator_kind") == "melonds" for item in report.get("emulators", []))
+        count = "1 jeu disponible" if available == 1 else f"{available} jeux disponibles"
+        self.installation_label.setText(f"{count} — melonDS {'prêt' if ready else 'à vérifier'}")
+        self.installation_label.setToolTip(report.get("error") or "Ouvrir la bibliothèque et son diagnostic")
 
     def set_active_run(self, run_id):
         self.active_run_id = run_id
@@ -296,7 +283,7 @@ class RunsPage(QWidget):
         visible_suffix = "s" if len(runs) != 1 else ""
         total_suffix = "s" if len(self.runs) != 1 else ""
         self.summary.setText(f"{len(runs)} partie{visible_suffix} affichée{visible_suffix} · {len(self.runs)} enregistrée{total_suffix}")
-        self.empty_label.setText("Aucune partie pour le moment. Créez une partie classique, depuis un modèle ou avec un challenge personnalisé."
+        self.empty_label.setText("Aucune partie pour le moment. Choisissez un jeu dans l'accueil pour préparer votre aventure."
                                  if not self.runs else "Aucune partie ne correspond à ces filtres.")
         self.empty_label.setVisible(not runs)
         for run in runs:

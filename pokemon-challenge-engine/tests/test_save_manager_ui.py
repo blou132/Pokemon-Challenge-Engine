@@ -95,7 +95,7 @@ def test_automatic_backups_require_a_selected_save(page):
 
 def test_slots_report_detected_and_empty_but_not_invented_preview(page, tmp_path):
     _, widget = page
-    (tmp_path / "example.ds5").write_bytes(b"state")
+    (tmp_path / "example.ml5").write_bytes(b"state")
     widget.set_context("white", {"save_state_directory": str(tmp_path), "save_state_stem": "example",
                                  "save_state_policy": "forbidden"})
     assert widget.states_table.item(5, 1).text() == "Existe"
@@ -142,7 +142,7 @@ def test_restore_refuses_external_emulator_before_confirmation(page, tmp_path):
     with patch("app.ui.save_manager_page.QMessageBox.question") as dialog:
         widget.restore_button.click()
     dialog.assert_not_called()
-    assert "toutes les instances" in widget.status_label.text()
+    assert "Fermez melonDS" in widget.status_label.text()
     assert source.read_bytes() == b"synthetic"
 
 
@@ -185,3 +185,25 @@ def test_page_scrolls_at_small_and_large_sizes(page, size):
     position = widget.save_button.mapTo(scroll.viewport(), widget.save_button.rect().center())
     assert scroll.viewport().rect().contains(position)
     assert widget.save_edit.width() > 100
+
+
+def test_adventure_paths_are_fixed_and_preferences_can_precede_first_save(page, tmp_path):
+    _, widget = page
+    states = tmp_path / "states"
+    states.mkdir()
+    settings = {"emulator_kind": "melonds", "save_path": str(tmp_path / "own.sav"),
+                "save_state_directory": str(states), "save_state_stem": "own",
+                "backup_directory": str(tmp_path / "own-backups")}
+    widget.bind_adventure("white", settings)
+    assert not widget.game_combo.isEnabled()
+    for edit in (widget.save_edit, widget.states_directory_edit, widget.backup_directory_edit, widget.states_stem_edit):
+        assert edit.isReadOnly()
+    events = []
+    widget.settings_changed.connect(lambda game, values: events.append((game, values)))
+    widget.on_launch.setChecked(True)
+    widget.save_button.click()
+    assert events[0][0] == "white"
+    assert events[0][1]["save_path"] == settings["save_path"]
+    assert events[0][1]["backup_on_launch"]
+    assert not (tmp_path / "own.sav").exists()
+    assert not (tmp_path / "own-backups").exists()

@@ -8,13 +8,12 @@ import pytest
 
 from app.core.run_manager import RunManager
 from app.services.config_service import AppConfig
-from app.services.emulator_settings_service import IniDocument
 from app.services.game_mode_service import GameModeService
 from app.services.run_isolation_service import RunIsolationService
 from app.services.run_launch_service import RunLaunchService
 from app.services.save_manager_service import SaveManagerService
 from test_game_mode_service import Launcher, Windows
-from test_run_isolation import create, environment
+from synthetic_runs import component, create, environment
 
 
 @pytest.fixture
@@ -52,7 +51,7 @@ def test_new_adventure_launches_without_fake_save_then_backs_up_first_real_file_
     Path(item.run.save_path).write_bytes(b"synthetic second game save")
     item.mode.tick()
     assert item.backups.list_backups() == records
-    assert item.env.save.read_bytes() == b"synthetic existing user save"
+    assert item.env.save.read_bytes() == b"\xff" * (512 * 1024)
 
 
 def test_first_save_flushed_at_process_exit_is_backed_up(adventure):
@@ -146,9 +145,7 @@ def test_first_backup_revalidates_isolation_after_launch(adventure):
     item = adventure
     item.mode.launch("white", options_override=item.options)
     ini_path = Path(item.options["ini_path"])
-    document = IniDocument(ini_path.read_bytes())
-    document.set_text("PathSettings", "Battery", str(item.env.source))
-    ini_path.write_bytes(document.to_bytes())
+    ini_path.write_text("invalid = [", encoding="utf-8")
     Path(item.run.save_path).write_bytes(b"synthetic first save")
     state = item.mode.tick()
     assert state.running and "Premier backup non créé" in state.message

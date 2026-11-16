@@ -1,25 +1,20 @@
-"""Own one immutable ROM and one DeSmuME environment per persistent adventure.
+"""Owned run files and read-only validation of historical adventure layouts.
 
-Windows DeSmuME resolves its INI beside its executable, not from cwd. Its
-Battery and StateSlots targets use the ROM basename (official source pinned
-in emulator_capabilities). A separate executable/INI avoids changing RetroBat.
+New environments are always prepared by MelonDSRunService. Historical
+executables, scripts and states are only preserved as user data, never executed.
 """
 
-from copy import deepcopy
 import json
 import os
 from pathlib import Path
 import shutil
 import stat
 import tempfile
-from uuid import uuid4
 
 from app.models.run import Run, utc_now
 from app.services.discovery_safety import file_hash, file_signature, local_path
-from app.services.emulator_capabilities import detect_capabilities
-from app.services.emulator_settings_service import IniDocument
+from app.services.legacy_ini import IniDocument
 from app.services.emulator_window_manager import EmulatorWindowManager
-from app.services.lua_runtime_installer import LuaRuntimeInstaller
 from app.services.rom_preparation_service import identity
 from app.services.library_setup_service import verify_library_source
 from app.services.rom_transformation_service import (RomTransformationService, transformation_options,
@@ -119,14 +114,6 @@ class RunIsolationService:
             if key in {"rom_path", "emulator_path", "save_path"})
 
     @staticmethod
-    def _check_location(root: Path):
-        if os.name == "nt" and root.is_relative_to(local_path(tempfile.gettempdir())):
-            raise ValueError("Déplacez PCE hors du dossier temporaire Windows avant de préparer une partie. "
-                             "DeSmuME y partagerait sa configuration.")
-        if len(str(root / "state-slots" / ("white2-" + "0" * 36 + ".ds9")).encode("utf-8")) >= 250:
-            raise ValueError("Chemin de partie trop long pour DeSmuME ; utilisez un dossier PCE plus court.")
-
-    @staticmethod
     def _identity(rom: Path, run: Run):
         if rom.suffix.lower() != ".nds":
             raise ValueError("Préparez d'abord la ROM .nds de cette partie.")
@@ -136,23 +123,6 @@ class RunIsolationService:
                 zip((run.game_code, run.region, run.revision), found[1:])):
             raise ValueError("L'identité de la ROM ne correspond pas à cette partie.")
         return found
-
-    @staticmethod
-    def _ini(source: Path, root: Path) -> bytes:
-        original = IniDocument(_regular(source).read_bytes())
-        original.require_windows_profile_encoding()
-        # Copy only user controls/display/emulation settings. Never adopt recent
-        # ROMs, scripts, watches, external firmware or source output directories.
-        result = IniDocument(b"\xff\xfe")
-        for (section, key), index in original.entries.items():
-            if section in SAFE_SECTIONS and not any(word in key for word in ("path", "file", "script", "rom")):
-                result.set_text(section, key, original.get_text(section, key))
-        for key, folder in PATHS.items():
-            result.set_text("PathSettings", key, str(root / folder))
-        result.set_int("PathSettings", "lastVisit", 0)
-        result.set_int("Scripting", "AutoLoad", 0)
-        result.set_int("RamWatch", "Auto-load", 0)
-        return result.to_bytes()
 
     def isolate(self, run: Run, *, import_save=None, import_states=False) -> Run:
         if (run.launch_profile or {}).get("emulator_kind") == "melonds":
@@ -166,146 +136,7 @@ class RunIsolationService:
                 return self.manager.load(run.run_id)
             return MelonDSRunService(self.manager, running_probe=self.running_probe).prepare(
                 run, Path(run.launch_profile["emulator_path"]), import_save=import_save)
-        if self.manager.active_id == run.run_id:
-            raise ValueError("Arrêtez la session et le suivi de cette partie avant de préparer ses fichiers.")
-        if self.is_isolated(run):
-            self.validate(run)
-            if import_save is not None or import_states:
-                raise ValueError("Cette partie possède déjà ses fichiers ; aucun import ne les remplacera.")
-            return self.manager.load(run.run_id)
-        current = self.manager.load(run.run_id)
-        if current._storage_revision != run._storage_revision:
-            raise ValueError("La partie a changé ; rechargez-la avant la préparation.")
-        randomizer = transformation_options(run.rules_snapshot)
-        if randomizer is not None and (run.status != "preparing" or run.started_at is not None or
-                run.last_played_at is not None or run.sessions or run.current_party or run.known_pokemon or
-                run.captures or run.deaths or run.total_play_seconds or run.current_zone is not None or
-                run.badges is not None or import_save is not None or import_states or run.save_path):
-            raise ValueError("Une ROM Randomizer exige une nouvelle aventure sans sauvegarde ni progression importée.")
-        options = deepcopy(run.launch_profile or {})
-        source_rom = _regular(local_path(options.get("rom_path", "")))
-        library_hash = verify_library_source(run, source_rom)
-        source_exe = _regular(local_path(options.get("emulator_path", "")))
-        source_ini = _regular(local_path(options.get("ini_path") or source_exe.parent / "desmume.ini"))
-        found = self._identity(source_rom, run)
-        if not detect_capabilities(source_exe).known_build:
-            raise ValueError("Cette version DeSmuME n'est pas vérifiée pour l'isolation des parties.")
-        diagnostic = LuaRuntimeInstaller(self.manager.root.parent / "runtime/lua-cache").diagnose(source_exe)
-        if not diagnostic.ready:
-            raise ValueError("Installez ou réparez le support Lua dans Installation & diagnostic, "
-                             "puis reprenez cette partie pour préparer ses copies.")
-        if import_save is not None or import_states:
-            if self.running_probe(source_exe) is not False:
-                raise ValueError("Fermez DeSmuME avant de copier une sauvegarde ou ses save states.")
-        save = _regular(local_path(import_save)) if import_save is not None else None
-        if save is not None and (save.suffix.lower() != ".dsv" or save.stat().st_size == 0):
-            raise ValueError("Choisissez une sauvegarde DeSmuME .dsv non vide à importer.")
-        root = self.directory(run)
-        self._check_location(root)
-        expected = self._paths(run)
-        ini_bytes = self._ini(source_ini, root)
-        staging = local_path(root.parent / (".isolation-" + uuid4().hex))
-        staging.mkdir()
-        promoted = False
-        try:
-            for folder in {*PATHS.values(), "emulator", "backups"}:
-                (staging / folder).mkdir()
-            transformation = None
-            if randomizer is None:
-                rom_hash = _copy(source_rom, staging / expected["rom_path"].relative_to(root))
-                if library_hash is not None and rom_hash != library_hash:
-                    raise ValueError("La ROM maîtresse a changé pendant la copie ; préparation refusée.")
-                if run.rom_fingerprint and rom_hash != run.rom_fingerprint:
-                    raise ValueError("L'empreinte ROM a changé ; la partie existante est conservée.")
-            else:
-                if run.rom_fingerprint and file_hash(source_rom) != run.rom_fingerprint:
-                    raise ValueError("L'empreinte ROM source a changé ; transformation refusée.")
-                # The transformation tool receives only a run-owned input copy.
-                private_input = staging / "source-input.nds"
-                copied_hash = _copy(source_rom, private_input)
-                if library_hash is not None and copied_hash != library_hash:
-                    raise ValueError("La ROM maîtresse a changé pendant la copie ; transformation refusée.")
-                result = RomTransformationService.from_local_config(self.manager.root.parent).transform(
-                    private_input, staging / "transformation", game_id=run.game_id, seed=run.seed, options=randomizer)
-                private_input.unlink()
-                rom_hash = _copy(result.rom_path, staging / expected["rom_path"].relative_to(root))
-                if rom_hash != result.manifest["output_sha256"]:
-                    raise ValueError("La ROM dérivée a changé avant son association à cette partie.")
-                transformation = {"manifest_sha256": file_hash(result.manifest_path),
-                                  "report_sha256": file_hash(result.report_path),
-                                  "source_sha256": result.manifest["source_sha256"]}
-                # The only playable ROM lives in game/, with this adventure's
-                # UUID. Preserve the small manifest/report/adapter provenance.
-                _regular(result.rom_path).unlink()
-            exe_hash = _copy(source_exe, staging / "emulator/DeSmuME.exe")
-            dlls = {}
-            for item in diagnostic.dlls:
-                if item.status == "verified":
-                    dlls[item.name] = _copy(item.path, staging / "emulator" / item.name)
-                    if dlls[item.name] != item.expected_sha256:
-                        raise ValueError("La DLL Lua a changé pendant la préparation.")
-            (staging / "emulator/desmume.ini").write_bytes(ini_bytes)
-            imported = []
-            if save is not None:
-                digest = _copy(save, staging / expected["save_path"].relative_to(root))
-                imported.append({"source": str(save), "target": str(expected["save_path"].relative_to(root)), "sha256": digest})
-            if import_states:
-                original = IniDocument(source_ini.read_bytes())
-                for key, target_folder in (("StateSlots", "state-slots"), ("States", "states")):
-                    raw_folder = Path(original.get_text("PathSettings", key, key))
-                    folder = local_path(raw_folder if raw_folder.is_absolute() else source_exe.parent / raw_folder)
-                    names = [source_rom.stem + ".ds" + str(i) for i in range(10)] if key == "StateSlots" else [source_rom.stem + ".dst"]
-                    for name in names:
-                        source = local_path(folder / name)
-                        if source.exists():
-                            target = Path(target_folder) / (expected["rom_path"].stem + source.suffix)
-                            digest = _copy(source, staging / target)
-                            imported.append({"source": str(source), "target": str(target), "sha256": digest})
-            manifest = {"owner": OWNER, "schema_version": 1, "run_id": run.run_id, "game_id": run.game_id,
-                        "identity": list(found), "rom_sha256": rom_hash, "emulator_sha256": exe_hash,
-                        "dlls": dlls, "created_at": utc_now(), "source_rom": str(source_rom),
-                        "source_emulator": str(source_exe), "source_ini": str(source_ini), "imports": imported}
-            if transformation is not None:
-                manifest["transformation"] = transformation
-            (staging / "isolation.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-
-            # Keep promotion, metadata publication and any rollback under the
-            # same run lock. A failed run.json write must not strand an owned
-            # play/ folder that still points to legacy references in metadata.
-            with self.manager._writing():
-                updated = self.manager.load(run.run_id)
-                if self.manager.active_id == run.run_id:
-                    raise ValueError("La partie est devenue active pendant la copie ; préparation annulée.")
-                if updated._storage_revision != run._storage_revision:
-                    raise ValueError("La partie a changé pendant la copie ; rechargez-la.")
-                if local_path(root).exists():
-                    raise ValueError("Un espace de jeu existe déjà ; aucun fichier ne sera écrasé.")
-                previous = self.manager._file(run.run_id).read_bytes()
-                staging.rename(root)
-                promoted = True
-                try:
-                    options.pop("_isolation_pending", None)
-                    options.update({key: str(value) for key, value in expected.items()})
-                    options["save_state_stem"] = expected["rom_path"].stem
-                    updated.launch_profile = options
-                    updated.save_path = str(expected["save_path"])
-                    updated.rom_fingerprint = rom_hash
-                    updated.game_code, updated.region, updated.revision = found[1:]
-                    self.validate(updated)
-                    self.manager._save(updated)
-                except BaseException:
-                    # If publication happened despite an exception, preserve
-                    # the new files: persisted metadata may already use them.
-                    if self.manager._file(run.run_id).read_bytes() == previous:
-                        local_path(root).rename(staging)
-                        promoted = False
-                    raise
-                return updated
-        finally:
-            if not promoted:
-                # Only this call's fresh staging tree is eligible for cleanup.
-                # Refuse substituted links rather than traversing them.
-                self._remove_staging(staging)
+        raise ValueError("Cette ancienne partie exige une migration vers melonDS ; ses fichiers sont conservés.")
 
     @staticmethod
     def _remove_staging(staging: Path):
@@ -334,7 +165,6 @@ class RunIsolationService:
             from app.services.melonds_run_service import MelonDSRunService
             return MelonDSRunService(self.manager).validate(run)
         root = self.directory(run)
-        self._check_location(root)
         self._validate_files(run)
 
     def _validate_files(self, run: Run) -> None:
@@ -379,14 +209,6 @@ class RunIsolationService:
                 raise ValueError("La provenance Randomizer de cette partie a changé.")
             verified_transformation_report(derived, expected["rom_path"], game_id=run.game_id,
                                            rom_sha256=run.rom_fingerprint, configuration=run.rules_snapshot)
-        if file_hash(_regular(expected["emulator_path"])) != data.get("emulator_sha256") or not detect_capabilities(expected["emulator_path"]).known_build:
-            raise ValueError("La copie DeSmuME a changé ; lancement refusé.")
-        dlls = data.get("dlls")
-        if not isinstance(dlls, dict) or set(dlls) - {"lua51.dll", "lua5.1.dll"}:
-            raise ValueError("Manifeste Lua invalide.")
-        for name, digest in dlls.items():
-            if file_hash(_regular(root / "emulator" / name)) != digest:
-                raise ValueError("Une DLL Lua de la partie a changé.")
         document = IniDocument(_regular(expected["ini_path"]).read_bytes())
         document.require_windows_profile_encoding()
         for key, folder in PATHS.items():

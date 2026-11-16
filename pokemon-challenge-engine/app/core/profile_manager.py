@@ -214,6 +214,43 @@ class ProfileManager:
             self.save(profile)
         return profile
 
+    def update_challenge(self, profile_id: str, name: str, challenge: Challenge) -> Profile:
+        """Edit only the reusable configuration, retaining current historic data."""
+        if not isinstance(name, str) or not name.strip() or len(name) > 100 or not isinstance(challenge, Challenge):
+            raise ValueError("Le nom ou la configuration du challenge est invalide.")
+        validated = Challenge.from_dict(challenge.to_dict())
+
+        def apply(profile: Profile) -> None:
+            profile.name = name.strip()
+            profile.challenge = validated
+
+        return self.update(profile_id, apply)
+
+    @_locked
+    def duplicate(self, profile_id: str, name: str | None = None) -> Profile:
+        """Copy the exact configuration into a new identity with no progression."""
+        original = self.load(profile_id)
+        return self.create(name if name is not None else (original.name[:92] + " · copie"), original.challenge)
+
+    @_locked
+    def delete(self, profile_id: str) -> Path:
+        """Retire a template from the list without destroying historical files.
+
+        A hidden sibling retains the complete directory, including unknown files
+        and legacy progress. Existing adventures already own their rule snapshot.
+        """
+        directory = self._directory(profile_id)
+        if not directory.is_dir():
+            raise ValueError("Ce challenge n'existe plus.")
+        destination = self.root / f".deleted-{profile_id}-{uuid4().hex[:12]}"
+        if directory.resolve().parent != self.root or destination.resolve().parent != self.root:
+            raise ValueError("Le dossier du challenge sort du stockage autorisé.")
+        try:
+            directory.rename(destination)
+        except OSError as exc:
+            raise ValueError("Impossible de retirer ce challenge ; ses fichiers sont conservés.") from exc
+        return destination
+
     def _write(self, profile: Profile, directory: Path) -> None:
         challenge_data = profile.challenge.to_dict() | {"profile_id": profile.id, "profile_name": profile.name}
         payloads = {"challenge.json": challenge_data, "progress.json": validate_progress(profile.progress),

@@ -13,24 +13,12 @@ from app.services.melonds_runtime import UPSTREAM_COMMIT, initial_config, valida
 from app.services.run_isolation_service import RunIsolationService
 from app.services.run_launch_service import RunLaunchService
 from app.services.save_manager_service import SaveManagerService
-from test_auto_discovery import rom_bytes
-from test_run_isolation import environment, create, tree
+from synthetic_roms import rom_bytes
+from legacy_run_fixtures import environment, create, tree
 from test_save_conversion import dsv
 
 
-@pytest.fixture
-def component(tmp_path, monkeypatch):
-    root = tmp_path / "component"
-    root.mkdir()
-    exe = root / "melonDS.exe"
-    exe.write_bytes(b"synthetic executable - never executed")
-    (root / "pce-bridge.json").write_text(json.dumps({"schema_version": 1, "bridge_version": "1.1-pce.1",
-        "upstream_commit": UPSTREAM_COMMIT, "executable": exe.name,
-        "files": {exe.name: sha256(exe.read_bytes()).hexdigest()}}), encoding="utf-8")
-    from app.services import melonds_runtime
-    monkeypatch.setattr(melonds_runtime, "VERIFIED_MANIFEST_SHA256",
-                        {sha256((root / "pce-bridge.json").read_bytes()).hexdigest()})
-    return exe
+from synthetic_runs import component
 
 
 def fresh(tmp_path, component, name="Classic", *, challenge=None):
@@ -80,6 +68,18 @@ def test_migration_preserves_previous_environment_history_and_rules(environment,
     service.validate(env.manager.load(updated.run_id))
     with pytest.raises(ValueError, match="existe déjà"):
         service.prepare(updated, component)
+
+
+def test_unisolated_historical_run_migrates_without_installed_legacy_emulator(environment, component):
+    env = environment
+    env.save.write_bytes(dsv())
+    run = create(env, save_path=str(env.save))
+    env.exe.unlink()
+    before = tree(env.source)
+    updated = MelonDSRunService(env.manager, running_probe=lambda _: False).prepare(run, component, migrate=True)
+    assert updated.run_id == run.run_id
+    assert Path(updated.save_path).read_bytes() == dsv()[:512 * 1024]
+    assert tree(env.source) == before
 
 
 def test_missing_previously_observed_battery_is_refused(tmp_path, component):

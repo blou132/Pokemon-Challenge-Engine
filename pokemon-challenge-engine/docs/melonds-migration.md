@@ -1,105 +1,27 @@
-# Parties indépendantes et migration melonDS
+# Préservation et migration des anciennes aventures
 
-L'intégration conserve le modèle profil/partie et le backend DeSmuME. Une nouvelle
-partie peut sélectionner melonDS lorsque son composant PCE est installé et que le
-SHA-256 de son manifeste figure dans la liste des distributions vérifiées.
-Un manifeste simplement ajouté auprès d'un exécutable ne suffit pas à l'autoriser.
+melonDS est l’unique moteur lancé par PCE. Les anciennes parties restent visibles avec leurs règles, leur historique et leurs références. Une partie DeSmuME exige une migration explicite avant de jouer. Le logiciel ne désinstalle aucun émulateur Windows et ne supprime aucun ancien fichier.
 
-Le Mode Jeu et la page **Connexion melonDS** affichent les états du suivi de
-l'aventure sélectionnée. Le suivi démarre avec **Jouer** ; aucun script Lua n'est
-à ouvrir pour melonDS. En cas de déconnexion, fermez melonDS puis relancez la
-partie avec **Jouer**. Les boutons de connexion du diagnostic renvoient au Mode
-Jeu afin de conserver l'association entre le processus et sa session. Une
-connexion confirmée ne remplit jamais une équipe dont aucune lecture valide
-n'a été reçue. Les aventures DeSmuME conservent leurs instructions Lua.
+## Migration Gen V
 
-## Commandes dans le Mode Jeu
+La migration prépare `runs/<uuid>/play-melonds/` en conservant l’identifiant de la partie. La ROM est copiée et vérifiée ; elle n’est pas randomisée de nouveau. L’ancien `play/`, lorsqu’il existe, reste intact. Les anciennes parties non isolées peuvent également être importées à partir de leurs fichiers explicitement associés.
 
-PCE ne pilote pas la vitesse ni le mapping de melonDS. Les boutons x1/x2/x4/MAX,
-leurs raccourcis PCE et les exports de réglages DeSmuME sont désactivés pour une
-aventure melonDS. Aucun changement de vitesse n'est annoncé comme appliqué.
-Utilisez les menus de la fenêtre melonDS :
+La dernière sauvegarde effectuée **dans le jeu** est copiée dans `migration/`, puis convertie dans le nouveau dossier `saves/`. Le JSON précédent est conservé dans `migration/source-run.json`. Les règles, la seed, les observations et l’historique ne changent pas.
 
-- **Config > Input and hotkeys** : clavier, manette et raccourcis natifs.
-- **Config > Interface settings > Framerate** : cadence et avance rapide.
-- **Config > Video settings** : réglages vidéo.
-- **File > Save state / Load state** : création et chargement des états.
+Seules les batteries Gen V reconnues sont acceptées : `.sav` brute de 512 Kio, ou `.dsv` avec le conteneur v0 et le footer exact. La conversion vérifie la stabilité et l’empreinte de la source, crée un nouveau fichier et refuse tout écrasement. Une sauvegarde disparue, un format ambigu ou une ROM altérée bloque l’opération.
 
-Ces chemins sont vérifiés dans `Window.cpp` et `InterfaceSettingsDialog.ui` du
-[melonDS 1.1 épinglé](https://github.com/melonDS-emu/melonDS/tree/b86390e4428bf38ce4c1ce0e9ca446d6d25955e8/src/frontend/qt_sdl).
-L'inventaire PCE consulte les fichiers `.mlN` sans les créer ni les charger ;
-la politique du challenge reste déclarative. Le backup de batterie et le plein
-écran PCE restent disponibles. **Organiser les fenêtres** utilise le placement
-Windows sur l'unique fenêtre du PID et de l'exécutable lancés par PCE, sans
-commande d'émulateur ni saisie clavier. Un résultat absent ou ambigu est refusé.
+Les save states DeSmuME restent conservés mais ne sont pas convertis. Les formats `.dsN` et `.mlN` sont distincts. La migration n’exige pas que DeSmuME soit installé, mais refuse de copier la progression si son ancien processus associé est encore en cours.
 
-## Fichiers et sauvegardes
+## Gen IV
 
-- DeSmuME utilise `runs/<id>/play/`. melonDS utilise `runs/<id>/play-melonds/`.
-- Chaque environnement possède sa ROM, son exécutable et ses dépendances copiés,
-  sa configuration, sa batterie, ses save states et ses backups.
-- Le bouton **Copier cette aventure vers melonDS…**, dans les sauvegardes d'une
-  partie, demande la fermeture de l'émulateur et copie la ROM sans la transformer
-  à nouveau. L'identifiant, le seed, les règles et l'historique restent conservés.
-- L'ancien environnement DeSmuME reste intact. Le nouveau dossier contient aussi
-  la sauvegarde source copiée et `migration/source-run.json`, références précédentes
-  conservées pour une récupération contrôlée. Il n'y a pas de retour automatique
-  vers une ancienne progression après une session melonDS.
-- Les save states DeSmuME ne sont pas convertis. La reprise utilise la dernière
-  sauvegarde **dans le jeu**, pas l'état exact au moment de la fermeture.
-- Les backups conservent l'extension `.dsv` ou `.sav`. Une restauration ne change
-  jamais implicitement de format. Les slots `.ds0…9` et `.ml0…9` restent distincts.
-- `Savestate.RelocSRAM` est désactivé : l'option native de batteries distinctes
-  par save state déplacerait la progression hors du fichier suivi par PCE.
-- BIOS externes, firmware Nintendo, cartes SD/DLDI et GDB ne sont pas activés.
-  Les commandes, manettes, écrans et graphismes se règlent dans **Config** de
-  melonDS ; l'export INI DeSmuME n'est pas appliqué au moteur melonDS.
+Les cinq jeux Gen IV sont proposés uniquement en nouvelle partie classique. L’import et la conversion de leurs sauvegardes, leurs transformations et leurs challenges sont refusés tant qu’ils ne sont pas validés. Leur mémoire n’est jamais lue avec les structures Gen V.
 
-L'import des anciennes données vers la distribution Windows recopie ces fichiers
-sans remplacer une partie déjà présente. Il adapte les chemins des sorties dans
-`melonDS.toml` et la recherche de backups ; il conserve les autres réglages ainsi
-que les références historiques et la provenance des transformations.
+## Déplacement d’une installation
 
-## Conversion documentée
+L’import de données est additif. Il copie les parties et modèles vers le nouveau stockage sans remplacer une destination existante. Il relocalise les chemins des seules copies possédées et la recherche des backups ; les fichiers sources, anciens états, preuves et historiques restent intacts. Les liens, collisions, chemins mêlant plusieurs aventures et empreintes incorrectes sont refusés.
 
-Le [format DSV officiel](https://github.com/TASEmulators/desmume/blob/master/desmume/doc/dsv.txt)
-décrit une batterie brute suivie d'un pied de fichier.
-[`BackupDevice::readFooter` et `ensure`](https://github.com/TASEmulators/desmume/blob/master/desmume/src/mc.cpp)
-précisent sa lecture et son écriture. Le convertisseur PCE accepte seulement la
-version 0, une batterie Gen V de 524 288 octets, un adressage de trois octets et le
-pied de fichier actuel de 122 octets, terminé par le marqueur de 16 octets.
-Il vérifie la taille écrite, la taille rembourrée et le marqueur avant de copier
-les octets de la batterie, sans les réinterpréter ni les modifier.
+## Mise à jour du moteur
 
-Les destinations, la configuration portable et la convention des slots sont
-documentées par les sources melonDS 1.1, commit
-[`b86390e4428bf38ce4c1ce0e9ca446d6d25955e8`](https://github.com/melonDS-emu/melonDS/tree/b86390e4428bf38ce4c1ce0e9ca446d6d25955e8/src/frontend/qt_sdl),
-notamment `main.cpp`, `Config.cpp`, `CLI.cpp` et `EmuInstance.cpp`.
+Une copie melonDS plus ancienne peut être remplacée par le composant PCE vérifié installé avec l’application. L’ancien moteur et son manifeste sont conservés sous `component-history/`. Les réglages portables sont recopiés ; les ROM, sauvegardes, save states et backups ne sont pas modifiés. La copie est contrôlée avant sa promotion et un échec de validation restaure l’ancien moteur.
 
-## Niveau de vérification
-
-Les tests automatisés couvrent les copies, l'absence d'écrasement, la protection
-des ROM sources, la migration, les chemins, les sauvegardes disparues, les
-configurations dangereuses, les formats de backup et le refus d'une nouvelle ROM
-dérivée avec une ancienne sauvegarde. Les tests de pont utilisent des PK5 et des
-frames synthétiques ; ils ne constituent pas une validation sur console émulée.
-
-Le test natif `tests/test_melonds_native_config.py` compile un petit programme
-C++ avec le parseur et le sérialiseur TOML du checkout melonDS épinglé. Il
-reproduit le refus d'un parent `[DSi]` implicite lorsqu'un réglage scalaire est
-ajouté, puis vérifie la sérialisation de la configuration PCE. Il ne lance pas
-l'émulateur et n'ouvre aucune configuration utilisateur. Pour l'exécuter,
-définissez `PCE_MELONDS_SOURCE` vers ce checkout et `PCE_CXX` vers son compilateur
-`g++`, puis lancez `python -m pytest tests/test_melonds_native_config.py -q`.
-Sans ces deux entrées locales explicites, ces tests sont marqués non exécutés.
-
-Une copie du DSV réel de Pokémon Blanc a été convertie en batterie brute avec
-vérification du hash inchangé de la source. Cela vérifie la conversion de ce
-fichier, **pas encore sa reprise dans melonDS**. La validation de l'exécutable
-natif, de la lecture effective de l'équipe et de la sauvegarde/reprise est une
-étape distincte à consigner dans le rapport de vérification final.
-
-Le lancement depuis PyInstaller rétablit temporairement la recherche Windows de
-DLL lors de la création d'un processus externe, puis restaure celle de PCE avant
-d'attendre le processus. Les variables Qt du parent ne sont pas transmises aux
-émulateurs. Voir les [instructions officielles PyInstaller](https://pyinstaller.org/en/stable/common-issues-and-pitfalls.html#launching-external-programs-from-the-frozen-application).
+Voir les tests `test_save_conversion`, `test_melonds_run`, `test_moved_data_import`, `test_windows_distribution` et `test_melonds_component_update` et l’[inventaire du nettoyage](legacy-removal-2026-11-06.md).

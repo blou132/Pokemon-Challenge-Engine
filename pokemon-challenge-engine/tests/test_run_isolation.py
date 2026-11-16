@@ -12,59 +12,20 @@ import pytest
 
 from app.core.run_manager import RunManager
 from app.models.challenge import Challenge
-from app.services import emulator_capabilities, lua_runtime_installer
-from app.services import run_isolation_service as isolation
-from app.services.emulator_settings_service import IniDocument
-from app.services.auto_setup_service import AutoSetupService
+from app.services import melonds_run_service as isolation
 from app.services.config_service import AppConfig
 from app.services.run_deletion_service import RunDeletionService
 from app.services.run_isolation_service import RunIsolationService
 from app.services.run_launch_service import RunLaunchService
 from app.services.run_tracking_service import RunTrackingService
-from test_auto_discovery import rom_bytes
-from test_lua_runtime_setup import pe_bytes
+from synthetic_roms import rom_bytes
+from synthetic_runs import component, environment, create, tree
 
 
-@pytest.fixture
-def environment(tmp_path, monkeypatch):
-    source = tmp_path / "source"
-    source.mkdir()
-    rom, exe, ini, save = (source / name for name in ("white.nds", "DeSmuME.exe", "desmume.ini", "white.dsv"))
-    rom.write_bytes(rom_bytes())
-    exe.write_bytes(pe_bytes(markers=b"DeSmuME lua51.dll"))
-    ini.write_bytes(b"[Controls]\nA=88\n[Video]\nWindow Rotate=0\n[Scripting]\nAutoLoad=1\n"
-                    b"[PathSettings]\nBattery=External\nStateSlots=StateSlots\nStates=States\nLua=old-lua\n"
-                    b"[Recent Rom]\nRecent0=original.nds\n[RamWatch]\nAuto-load=1\n")
-    save.write_bytes(b"synthetic existing user save")
-    for folder, extension in (("StateSlots", ".ds0"), ("StateSlots", ".ds9"), ("States", ".dst")):
-        (source / folder).mkdir(exist_ok=True)
-        (source / folder / (rom.stem + extension)).write_bytes(b"synthetic state " + extension.encode())
-    monkeypatch.setattr(emulator_capabilities, "VERIFIED_BUILD_SHA256", sha256(exe.read_bytes()).hexdigest())
-    manifest = {}
-    for name in ("lua51.dll", "lua5.1.dll"):
-        raw = pe_bytes(dll=True, suffix=name.encode())
-        (source / name).write_bytes(raw)
-        manifest[name] = ("x64/" + name, len(raw), sha256(raw).hexdigest())
-    monkeypatch.setattr(lua_runtime_installer, "DLL_MANIFEST", {"x64": manifest})
-    # Production deliberately refuses DeSmuME beneath Windows TEMP. Only this
-    # synthetic test tree gets a different TEMP boundary; no guard is removed.
-    monkeypatch.setattr(isolation.tempfile, "gettempdir", lambda: str(tmp_path / "system-temp"))
-    manager = RunManager(tmp_path / "r")
-    options = {"rom_path": str(rom), "emulator_path": str(exe), "ini_path": str(ini),
-               "save_path": str(save), "speed": "x2", "_isolation_pending": True,
-               "_source": {"source_path": str(rom)}}
-    service = RunIsolationService(manager, running_probe=lambda path: False)
-    return SimpleNamespace(manager=manager, service=service, options=options, source=source,
-                           rom=rom, exe=exe, ini=ini, save=save, tmp=tmp_path)
 
 
-def create(env, name="Classic", **kwargs):
-    return env.manager.create(name, "white", game_code="IRAF", region="FR", revision=0,
-                              launch_profile=deepcopy(env.options), **kwargs)
 
 
-def tree(folder):
-    return {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
 
 
 def test_two_adventures_have_distinct_roms_saves_states_and_progress(environment):
@@ -96,60 +57,10 @@ def test_two_adventures_have_distinct_roms_saves_states_and_progress(environment
     assert tree(env.source) == original
 
 
-def test_import_copies_explicit_save_and_only_matching_states(environment):
-    env = environment
-    (env.source / "StateSlots/another.ds0").write_bytes(b"another game's slot")
-    before = tree(env.source)
-    run = env.service.isolate(create(env, save_path=str(env.save)), import_save=env.save, import_states=True)
-    assert Path(run.save_path).read_bytes() == env.save.read_bytes()
-    stem = Path(run.launch_profile["rom_path"]).stem
-    root = env.service.directory(run)
-    assert {path.name for path in (root / "state-slots").iterdir()} == {stem + ".ds0", stem + ".ds9"}
-    assert (root / "states" / (stem + ".dst")).read_bytes() == b"synthetic state .dst"
-    manifest = json.loads((root / "isolation.json").read_text(encoding="utf-8"))
-    assert len(manifest["imports"]) == 4
-    assert tree(env.source) == before
-    Path(run.save_path).write_bytes(b"changed copied save")
-    assert env.save.read_bytes() == b"synthetic existing user save"
 
 
-def test_ini_paths_are_absolute_and_source_autoload_is_not_copied(environment):
-    env = environment
-    run = env.service.isolate(create(env))
-    path = Path(run.launch_profile["ini_path"])
-    document = IniDocument(path.read_bytes())
-    assert document.get_int("Controls", "A", 0) == 88
-    assert document.get_int("Scripting", "AutoLoad", 1) == 0
-    assert document.get_int("RamWatch", "Auto-load", 1) == 0
-    assert document.get_text("Recent Rom", "Recent0") == ""
-    for key, folder in isolation.PATHS.items():
-        assert Path(document.get_text("PathSettings", key)) == env.service.directory(run) / folder
-    if os.name == "nt":
-        buffer = ctypes.create_unicode_buffer(512)
-        read = ctypes.windll.kernel32.GetPrivateProfileStringW
-        read("PathSettings", "Battery", "missing", buffer, len(buffer), str(path))
-        assert Path(buffer.value) == Path(run.save_path).parent
-    # The existing autoload workflow legitimately points Lua at its session
-    # directory. Save output paths must remain fixed while this setting changes.
-    document.set_text("PathSettings", "Lua", str(env.tmp / "bridge-session"))
-    document.set_int("Scripting", "AutoLoad", 1)
-    path.write_bytes(document.to_bytes())
-    env.service.validate(run)
 
 
-def test_legacy_progress_and_original_references_survive_non_destructive_migration(environment):
-    env = environment
-    env.options.pop("_isolation_pending")
-    old = create(env, save_path=str(env.save))
-    old.badges, old.status = 4, "active"
-    env.manager.save(old)
-    original = tree(env.source)
-    migrated = env.service.isolate(old, import_save=env.save)
-    assert migrated.run_id == old.run_id and migrated.badges == 4
-    assert migrated.history == old.history and migrated.rules_snapshot == old.rules_snapshot
-    assert migrated.save_path != str(env.save)
-    assert migrated.launch_profile["_source"]["source_path"] == str(env.rom)
-    assert tree(env.source) == original
 
 
 def test_existing_isolation_is_idempotent_and_never_overwrites_save(environment):
@@ -186,14 +97,14 @@ def test_preparation_failure_rolls_back_only_owned_copies_and_allows_retry(envir
                 raise OSError("copy failed")
             changes.setattr(isolation, "_copy", fail_copy)
         elif failure == "validate":
-            changes.setattr(env.service, "validate", lambda run: (_ for _ in ()).throw(ValueError("validation failed")))
+            changes.setattr(isolation.MelonDSRunService, "validate", lambda self, run: (_ for _ in ()).throw(ValueError("validation failed")))
         elif failure == "publish":
             changes.setattr(env.manager, "_save", lambda run: (_ for _ in ()).throw(OSError("publication failed")))
         with pytest.raises((OSError, ValueError)):
             env.service.isolate(run)
     assert tree(env.manager.root / run.run_id) == before
     assert tree(env.source) == source
-    assert list((env.manager.root / run.run_id).glob(".isolation-*")) == []
+    assert list((env.manager.root / run.run_id).glob(".melonds-*")) == []
     assert not env.service.directory(run).exists()
     assert env.manager.load(run.run_id).launch_profile["_isolation_pending"] is True
     if failure != "fingerprint":
@@ -236,7 +147,7 @@ def test_import_requires_confirmed_stopped_emulator(environment, running):
     env = environment
     service = RunIsolationService(env.manager, running_probe=lambda path: running)
     run = create(env)
-    with pytest.raises(ValueError, match="Fermez DeSmuME"):
+    with pytest.raises(ValueError, match="Fermez"):
         service.isolate(run, import_save=env.save)
     assert not service.directory(run).exists()
 
@@ -245,12 +156,12 @@ def test_active_selection_blocks_isolation(environment):
     env = environment
     run = create(env)
     env.manager.set_active_id(run.run_id)
-    with pytest.raises(ValueError, match="Arrêtez la session"):
+    with pytest.raises(ValueError, match="Arrêtez"):
         env.service.isolate(run)
     assert not env.service.directory(run).exists()
 
 
-@pytest.mark.parametrize("change", ["rom_missing", "rom_modified", "manifest_missing", "manifest_owner", "exe_modified", "dll_modified", "ini_battery", "save_path"])
+@pytest.mark.parametrize("change", ["rom_missing", "rom_modified", "manifest_missing", "manifest_owner", "exe_modified", "ini_battery", "save_path"])
 def test_missing_or_changed_owned_files_never_fall_back_to_sources(environment, change):
     env = environment
     run = env.service.isolate(create(env))
@@ -268,13 +179,11 @@ def test_missing_or_changed_owned_files_never_fall_back_to_sources(environment, 
         (root / "isolation.json").write_text(json.dumps(data), encoding="utf-8")
     elif change == "exe_modified":
         Path(run.launch_profile["emulator_path"]).write_bytes(b"changed")
-    elif change == "dll_modified":
-        (root / "emulator/lua51.dll").write_bytes(b"changed")
     elif change == "ini_battery":
         path = Path(run.launch_profile["ini_path"])
-        ini = IniDocument(path.read_bytes())
-        ini.set_text("PathSettings", "Battery", str(env.source))
-        path.write_bytes(ini.to_bytes())
+        text = path.read_text(encoding="utf-8")
+        text = text.replace(json.dumps(str(root / "saves")), json.dumps(str(env.source)))
+        path.write_text(text, encoding="utf-8")
     else:
         run.save_path = str(env.save)
     assert env.service.is_isolated(run)
@@ -283,44 +192,10 @@ def test_missing_or_changed_owned_files_never_fall_back_to_sources(environment, 
     assert tree(env.source) == original
 
 
-def test_windows_temp_guard_still_refuses_real_temp_boundary(environment, monkeypatch):
-    env = environment
-    monkeypatch.setattr(isolation.tempfile, "gettempdir", lambda: str(env.tmp))
-    if os.name == "nt":
-        with pytest.raises(ValueError, match="temporaire Windows"):
-            env.service.isolate(create(env))
 
 
-@pytest.mark.parametrize("missing_name", ["lua51.dll", "lua5.1.dll"])
-def test_missing_lua_dll_blocks_isolation_until_source_is_repaired(environment, missing_name):
-    env = environment
-    run = create(env)
-    dll = env.source / missing_name
-    verified_dll = dll.read_bytes()
-    dll.unlink()
-    original = tree(env.source)
-    metadata = env.manager.load(run.run_id).to_dict()
-    with pytest.raises(ValueError, match="support Lua"):
-        env.service.isolate(run)
-    assert not env.service.directory(run).exists()
-    assert tree(env.source) == original
-    assert env.manager.load(run.run_id).to_dict() == metadata
-    dll.write_bytes(verified_dll)
-    prepared = env.service.isolate(env.manager.load(run.run_id))
-    assert (Path(prepared.launch_profile["emulator_path"]).parent / missing_name).read_bytes() == verified_dll
-    env.service.validate(prepared)
 
 
-def test_unknown_emulator_or_unverified_dll_is_not_copied(environment):
-    env = environment
-    run = create(env)
-    (env.source / "lua51.dll").write_bytes(pe_bytes(dll=True, suffix=b"untrusted"))
-    with pytest.raises(ValueError, match="support Lua"):
-        env.service.isolate(run)
-    assert not env.service.directory(run).exists()
-    env.exe.write_bytes(pe_bytes(markers=b"DeSmuME lua51.dll", suffix=b"unknown"))
-    with pytest.raises(ValueError, match="version DeSmuME"):
-        env.service.isolate(run)
 
 
 @pytest.fixture
@@ -329,16 +204,7 @@ def launcher(environment, monkeypatch):
     base = env.tmp / "p"
     env.manager = RunManager(base / "runs")
     env.service = RunIsolationService(env.manager, running_probe=lambda path: False)
-    setup = AutoSetupService(base, AppConfig())
-    checked = []
-    health_check = setup.health_check
-    def observe_health(game_id, *args, **kwargs):
-        checked.append(deepcopy(kwargs.get("options_override")))
-        return health_check(game_id, *args, **kwargs)
-    monkeypatch.setattr(setup, "health_check", observe_health)
-    # A failed launch must not accidentally scan any real drives in this test.
-    monkeypatch.setattr(setup, "automatic_setup", lambda **kwargs: pytest.fail("unexpected global discovery"))
-    return SimpleNamespace(env=env, launch=RunLaunchService(base, AppConfig(), setup=setup), checked=checked)
+    return SimpleNamespace(env=env, launch=RunLaunchService(base, AppConfig()))
 
 
 def test_pending_launch_prepares_independent_rom_and_accepts_only_planned_missing_save(launcher):
@@ -346,7 +212,6 @@ def test_pending_launch_prepares_independent_rom_and_accepts_only_planned_missin
     run = create(env)
     result = item.launch.prepare(run)
     assert result["health"]["ready"]
-    assert item.checked[-1]["save_path"] == ""
     current = env.manager.load(run.run_id)
     assert not current.launch_profile.get("_isolation_pending")
     assert result["profile"]["rom_path"] != str(env.rom)
@@ -355,8 +220,7 @@ def test_pending_launch_prepares_independent_rom_and_accepts_only_planned_missin
     Path(current.save_path).write_bytes(b"synthetic later emulator save")
     second = item.launch.prepare(current)
     assert second["health"]["ready"]
-    assert item.checked[-1]["save_path"] == current.save_path
-    assert env.save.read_bytes() == b"synthetic existing user save"
+    assert env.save.read_bytes() == b"\xff" * (512 * 1024)
 
 
 def test_pending_launch_refuses_active_run_before_any_isolation(launcher):
@@ -364,7 +228,7 @@ def test_pending_launch_refuses_active_run_before_any_isolation(launcher):
     run = create(env)
     env.manager.set_active_id(run.run_id)
     before = tree(env.manager.root / run.run_id)
-    with pytest.raises(ValueError, match="Mes parties"):
+    with pytest.raises(ValueError, match="Arrêtez"):
         item.launch.prepare(run)
     assert tree(env.manager.root / run.run_id) == before
 
@@ -404,22 +268,9 @@ def test_missing_imported_or_previously_observed_save_is_not_a_new_adventure(lau
     with pytest.raises(ValueError, match="sauvegarde.*disparu"):
         item.launch.prepare(run)
     assert not Path(run.save_path).exists()
-    assert env.save.read_bytes() == b"synthetic existing user save"
+    assert env.save.read_bytes() == b"\xff" * (512 * 1024)
 
 
-def test_pending_preflight_never_overwrites_association_changed_during_check(launcher, monkeypatch):
-    item, env = launcher, launcher.env
-    run = create(env)
-    original = item.launch.setup.health_check
-    def changed(*args, **kwargs):
-        result = original(*args, **kwargs)
-        env.manager.update(run.run_id, lambda current: current.launch_profile.update(speed="x4"))
-        return result
-    monkeypatch.setattr(item.launch.setup, "health_check", changed)
-    with pytest.raises(ValueError, match="changé pendant la vérification"):
-        item.launch.prepare(run)
-    assert env.manager.load(run.run_id).launch_profile["speed"] == "x4"
-    assert not env.service.directory(run).exists()
 
 
 @pytest.mark.parametrize("change", ["save_path", "rom_path", "backup_directory", "fingerprint"])

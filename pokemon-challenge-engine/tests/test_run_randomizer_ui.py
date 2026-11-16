@@ -1,126 +1,72 @@
-"""Synthetic creation consent and save-isolation UI checks; no game is patched."""
-import os
-from types import SimpleNamespace
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
+"""Transformation selection remains explicit and never imports an old save."""
+from copy import deepcopy
 import pytest
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
-
+from PySide6.QtTest import QSignalSpy
 from app.models.challenge import Challenge
-from app.ui.run_dialogs import NewRunDialog, RunChallengeDialog
-
-
-@pytest.fixture(scope="module")
-def qt_app():
-    return QApplication.instance() or QApplication([])
-
+from app.models.profile import Profile
+from app.ui.new_run_page import NewRunPage
+from test_run_creation import close, qt_app
+from test_run_creation_service import creator, values
+from synthetic_runs import environment
 
 def configuration(*, transform=True):
     settings = {"enforcement": "soft", "rule_parameters": {}}
     if transform:
         settings["rom_transformation"] = {"kind": "zx", "categories": ["wild", "starters"], "balanced": False}
-    return Challenge("white", "custom", ["randomizer"], {"randomizer": "required"}, settings, None, 512).to_dict()
+    return Challenge("white", "custom", ["randomizer"], {"randomizer": "required"}, settings, None, 512)
 
-
-@pytest.fixture
-def dialog(qt_app, catalog, tmp_path):
-    widget = NewRunDialog(catalog, [], {}, base_dir=tmp_path)
-    widget.game_combo.setCurrentIndex(widget.game_combo.findData("white"))
-    yield widget
-    widget.close()
-    widget.deleteLater()
-    qt_app.processEvents()
-
-
-def test_declarative_randomizer_cannot_create_silent_unmodified_run(dialog):
-    dialog.set_custom_challenge(configuration(transform=False))
-    dialog.accept()
-    assert dialog.result() != QDialog.DialogCode.Accepted
-    assert "catégories Randomizer" in dialog.error_label.text()
-
-
-def test_randomizer_rejects_save_import_before_confirmation(dialog, tmp_path, monkeypatch):
-    dialog.set_custom_challenge(configuration())
-    dialog.save_mode_combo.setCurrentIndex(dialog.save_mode_combo.findData("import"))
-    save = tmp_path / "personal.dsv"
-    save.write_bytes(b"synthetic save")
-    dialog.save_edit.setText(str(save))
-    calls = []
-    monkeypatch.setattr(QMessageBox, "question", lambda *args: calls.append(args))
-    dialog.accept()
-    assert "sans ancienne sauvegarde" in dialog.error_label.text()
-    assert not calls and dialog.result() != QDialog.DialogCode.Accepted
-    assert save.read_bytes() == b"synthetic save"
-
-
-@pytest.mark.parametrize("confirmed", [False, True])
-def test_creation_confirms_derived_rom_seed_and_preserves_snapshot(dialog, monkeypatch, confirmed):
-    original = configuration()
-    dialog.set_custom_challenge(original)
-    messages = []
-    def answer(*args):
-        messages.append(args[2])
-        return QMessageBox.StandardButton.Yes if confirmed else QMessageBox.StandardButton.No
-    monkeypatch.setattr(QMessageBox, "question", answer)
-    dialog.accept()
-    assert (dialog.result() == QDialog.DialogCode.Accepted) == confirmed
-    assert len(messages) == 1 and "Seed : 512" in messages[0]
-    assert "source restera intacte" in messages[0]
-    assert dialog.selection()["challenge"] == original
-    assert dialog.selection()["save_mode"] == "new"
-    assert dialog.selection()["save_path"] is None
-
-
-def test_embedded_editor_receives_persistent_base_without_creating_files(qt_app, catalog, tmp_path):
-    widget = RunChallengeDialog(catalog, "white", base_dir=tmp_path)
+def test_declarative_randomizer_cannot_create_silent_unmodified_run(qt_app, catalog):
+    source = Profile("old", "Randomizer historique", configuration(transform=False))
+    page = NewRunPage(catalog)
     try:
-        assert not list(tmp_path.iterdir())
-        assert widget.editor is not None
+        page.configure("white", [source], {}, profile=source)
+        spy = QSignalSpy(page.create_requested)
+        page.create_button.click()
+        assert spy.count() == 0 and not page.error_label.isHidden()
     finally:
-        widget.close()
-        widget.deleteLater()
-        qt_app.processEvents()
+        close(page, qt_app)
 
+def test_randomizer_rejects_save_import_without_creating_any_run(catalog, environment):
+    env = environment
+    service = creator(catalog, env)
+    source = service.profiles.create("Randomizer", configuration())
+    data = values(env, importing=True)
+    data.update(source="profile", profile_id=source.id)
+    before = env.save.read_bytes()
+    with pytest.raises(ValueError, match="sans import"):
+        service.create(data)
+    assert env.manager.list_runs() == []
+    assert env.save.read_bytes() == before
 
-def test_legacy_launch_routes_randomizer_to_dedicated_adventure(catalog, monkeypatch):
-    from app.ui import main_window
-    calls = []
-    def forbidden(*args):
-        raise AssertionError("A Randomizer challenge must not launch the source ROM directly")
-    monkeypatch.setattr(main_window, "LauncherService", forbidden)
-    view = SimpleNamespace(catalog=catalog, run_controller=SimpleNamespace(active_run=None),
-                           game_mode_window=None, new_run=lambda **kwargs: calls.append(kwargs))
-    challenge = Challenge.from_dict(configuration())
-    main_window.MainWindow.launch_challenge(view, challenge)
-    assert calls == [{"challenge": challenge}]
+def test_creation_emits_profile_without_changing_seed_or_inheriting_save(qt_app, catalog):
+    source = Profile("randomizer", "Mon Randomizer", configuration())
+    original = deepcopy(source)
+    page = NewRunPage(catalog)
+    try:
+        page.configure("white", [source], {"white": {"save_path": "personal.sav"}}, profile=source)
+        spy = QSignalSpy(page.create_requested)
+        page.create_button.click()
+        assert spy.count() == 1
+        data = spy.at(0)[0]
+        assert data["profile_id"] == source.id
+        assert data["save_mode"] == "new" and data["save_path"] is None
+        assert data["launch_profile"]["save_path"] == ""
+        assert source == original
+        assert "512" in page.details.text()
+    finally:
+        close(page, qt_app)
 
-
-def test_shiny_only_launch_always_prepares_the_dedicated_rom(catalog, monkeypatch):
-    from app.ui import main_window
-    calls = []
-    monkeypatch.setattr(main_window, "LauncherService", lambda *args: pytest.fail("Unpatched source launch"))
-    view = SimpleNamespace(catalog=catalog, run_controller=SimpleNamespace(active_run=None),
-                           game_mode_window=None, new_run=lambda **kwargs: calls.append(kwargs))
-    challenge = Challenge("white", "custom", ["shiny_only"], {"shiny_only": "required"},
-        {"enforcement": "soft", "rule_parameters": {}, "rom_transformation": {
-            "kind": "zx", "categories": [], "balanced": False, "shiny_denominator": 128}}, None, 512)
-    main_window.MainWindow.launch_challenge(view, challenge)
-    assert calls == [{"challenge": challenge}]
-
-
-def test_creation_explains_limited_shiny_scope_before_preparation(dialog, monkeypatch):
+def test_creation_details_explain_limited_shiny_scope(qt_app, catalog):
     challenge = Challenge("white", "custom", ["shiny_only"], {"shiny_only": "required"},
         {"enforcement": "soft", "rule_parameters": {}, "rom_transformation": {
             "kind": "zx", "categories": [], "balanced": False, "shiny_denominator": 1}}, None, 512)
-    dialog.set_custom_challenge(challenge.to_dict())
-    messages = []
-    def answer(*args):
-        messages.append(args[2])
-        return QMessageBox.StandardButton.Yes
-    monkeypatch.setattr(QMessageBox, "question", answer)
-    dialog.accept()
-    assert dialog.result() == QDialog.DialogCode.Accepted
-    assert len(messages) == 1
-    assert "100 %" in messages[0] and "autres catégories non validées" in messages[0]
-    assert "Catégories randomisées : 0" in messages[0]
+    source = Profile("shiny", "Shiny terrain", challenge)
+    page = NewRunPage(catalog)
+    try:
+        page.configure("white", [source], {}, profile=source)
+        page.details_button.click()
+        assert "100 %" in page.details.text()
+        assert "autres catégories non validées" in page.details.text()
+        assert "aucune transformation encore appliquée" in page.details.text()
+    finally:
+        close(page, qt_app)

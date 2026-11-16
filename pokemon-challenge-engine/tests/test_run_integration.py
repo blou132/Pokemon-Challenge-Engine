@@ -22,6 +22,7 @@ from app.services.run_launch_service import RunLaunchService
 from app.services.run_tracking_service import RunTrackingService
 from app.ui.game_mode_page import GameModePage
 from app.ui.main_window import MainWindow
+from synthetic_runs import environment, create as create_owned
 
 
 @pytest.fixture(scope="module")
@@ -124,13 +125,13 @@ def test_game_mode_keeps_death_after_live_heal_and_legacy_updates(qt_app, tmp_pa
     page = GameModePage(catalog)
     page.set_persistent_run(tracker.active_run, {"last_saved_at": tracker.last_saved_at})
     page.set_bridge_state(sample(30))
-    page.set_profile(None)
+    page.set_bridge_state(sample(30, sequence=2))
     assert "Mort" in page.team_slots[0].status_label.text()
     assert "30 / 30" in page.team_slots[0].hp_label.text()
     assert "Non renseigné" in page.stat_labels["badges"].text()
     assert "1" == page.stat_labels["deaths"].text()
-    assert not page.game_combo.isEnabled()
-    assert not page.profile_combo.isEnabled()
+    assert page.game_id == run.game_id
+    assert not hasattr(page, "game_combo") and not hasattr(page, "profile_combo")
     assert "Sauvegarde Pokémon" in page.autosave_label.text()
     assert "123" not in page.team_slots[0].name_label.text()
     tracker.close()
@@ -146,7 +147,7 @@ def test_new_run_mode_displays_unknown_counts(qt_app, tmp_path, catalog):
     page.close()
 
 
-def test_main_window_starts_with_library_and_resume_keeps_same_run(qt_app, tmp_path, catalog, monkeypatch):
+def test_main_window_starts_home_and_resume_keeps_same_run(qt_app, tmp_path, catalog, monkeypatch):
     window = MainWindow(catalog, tmp_path)
     run = create(window.runs, tmp_path, catalog)
     def prepare(service, selected):
@@ -154,8 +155,8 @@ def test_main_window_starts_with_library_and_resume_keeps_same_run(qt_app, tmp_p
                 "health": {"ready": False, "issues": ["Installation synthétique absente"]}}
     monkeypatch.setattr(RunLaunchService, "prepare", prepare)
     try:
-        assert window.pages.count() == 7
-        assert window.pages.currentWidget() is window.runs_page
+        assert window.pages.count() == 6
+        assert window.pages.currentWidget() is window.home_page
         window.navigate(6)
         assert window.pages.count() == 7
         window.resume_run(run.run_id)
@@ -166,40 +167,37 @@ def test_main_window_starts_with_library_and_resume_keeps_same_run(qt_app, tmp_p
         window._run_action(run.run_id, "set_badges", {"count": 2})
         until(qt_app, lambda: window.run_controller.active_run.badges == 2)
         assert "2 / 8" in window.game_mode_window.page.stat_labels["badges"].text()
-        assert window.bridge_page.persistent_game == "white"
-        window.bridge_page.update_state(BridgeState())
-        assert not window.bridge_page.profile_combo.isEnabled()
+        assert window.pages.currentWidget() is window.game_mode_window
+        window.game_mode_window.page.set_bridge_state(BridgeState())
+        assert window.game_mode_window.page.game_id == "white"
     finally:
         window.close()
         qt_app.processEvents()
 
 
-def test_launch_snapshot_does_not_follow_mutable_global_setup(tmp_path):
-    from types import SimpleNamespace
-    from app.services.discovery_safety import file_hash
+def test_launch_snapshot_does_not_follow_mutable_global_setup(environment):
     from app.services.game_mode_config import GameModeConfigStore
-    rom = tmp_path / "fixture.nds"
-    rom.write_bytes(b"synthetic fixture, not a game")
-    options = launch_defaults("white", AppConfig(), tmp_path)
-    options["rom_path"] = str(rom)
-    options["save_path"] = str(tmp_path / "owned.dsv")
-    run = SimpleNamespace(run_id="local", game_id="white", launch_profile=deepcopy(options),
-                          save_path=options["save_path"], rom_fingerprint=file_hash(rom))
-    store = GameModeConfigStore(tmp_path, AppConfig())
+    env = environment
+    env.manager = RunManager(env.tmp / "runs")
+    run = create_owned(env)
+    launcher = RunLaunchService(env.tmp, AppConfig())
+    launcher.prepare(run)
+    run = env.manager.load(run.run_id)
+    rom = Path(run.launch_profile["rom_path"])
+    original = env.rom.read_bytes()
+    store = GameModeConfigStore(env.tmp, AppConfig())
     mutable = store.load()
     mutable["launch_profiles"]["white"]["rom_path"] = "another.nds"
     store.save(mutable)
-    checks = []
-    setup = SimpleNamespace(health_check=lambda game, **kw: (checks.append(kw) or {"ready": True, "issues": []}))
-    result = RunLaunchService(tmp_path, AppConfig(), setup=setup).prepare(run)
+    result = launcher.prepare(run)
     assert result["health"]["ready"]
-    assert checks[0]["options_override"]["rom_path"] == str(rom)
-    assert checks[0]["options_override"]["save_path"] == run.save_path
+    assert result["profile"]["rom_path"] == str(rom)
+    assert result["profile"]["save_path"] == run.save_path
     assert store.load()["launch_profiles"]["white"]["rom_path"] == "another.nds"
     rom.write_bytes(b"different synthetic fixture")
-    result = RunLaunchService(tmp_path, AppConfig(), setup=setup).prepare(run)
-    assert not result["health"]["ready"]
-    assert "ROM a changé" in result["health"]["issues"][0]
+    with pytest.raises(ValueError):
+        launcher.prepare(run)
+    assert env.rom.read_bytes() == original
 
 
 def test_launch_snapshot_keeps_archive_provenance(tmp_path):
@@ -207,9 +205,11 @@ def test_launch_snapshot_keeps_archive_provenance(tmp_path):
     options = launch_defaults("white", AppConfig(), tmp_path)
     options["rom_path"] = "prepared.nds"
     record = {"prepared_path": "prepared.nds", "source_path": "source.zip", "archive_member": "white.nds"}
-    setup = SimpleNamespace(store=SimpleNamespace(load=lambda: {"games": {"white": record}}))
-    snapshot = RunLaunchService(tmp_path, AppConfig(), setup=setup).snapshot("white", options, "chosen.dsv")
+    options["_source"] = record
+    snapshot = RunLaunchService(tmp_path, AppConfig()).snapshot("white", options, "chosen.dsv")
     assert snapshot["_source"]["source_path"] == "source.zip"
+    snapshot["_source"]["source_path"] = "changed.zip"
+    assert record["source_path"] == "source.zip"
     assert snapshot["save_path"] == "chosen.dsv"
     assert options["save_path"] == ""
 
@@ -231,7 +231,7 @@ def test_launch_override_ignores_deleted_source_profile_and_keeps_global_prefere
     options = launch_defaults("white", AppConfig(), tmp_path)
     options.update(rom_path="run.nds", emulator_path="owned.exe", challenge_profile_id="deleted_profile")
     mode.launch("white", options_override=options)
-    assert configs[0].rom_paths["white"] == "run.nds"
+    assert configs[0]["rom_path"] == "run.nds"
     assert mode.state.profile_id is None
     assert mode.config == old
     assert not mode.store.path.exists()

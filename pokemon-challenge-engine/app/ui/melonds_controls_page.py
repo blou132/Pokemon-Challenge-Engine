@@ -27,11 +27,14 @@ class MelonDSControlsPage(QWidget):
         layout.addWidget(label("Les fenêtres de réglages natives s'ouvrent dans melonDS. Les paramètres restent propres à cette aventure.", "muted"))
         form = QFormLayout()
         self.layout_combo = QComboBox()
-        self.layout_combo.addItems(["Naturelle", "Verticale", "Horizontale", "Hybride"])
+        # The embedded display renders these three layouts. Hybrid is a native
+        # window layout that the two-screen PCE display cannot reproduce.
+        for title, value in (("Automatique", 0), ("Verticale", 1), ("Horizontale", 2)):
+            self.layout_combo.addItem(title, value)
         form.addRow("Disposition des deux écrans", self.layout_combo)
         layout.addLayout(form)
         apply = QPushButton("Appliquer la disposition")
-        apply.clicked.connect(lambda: self._request("screen_layout", {"value": self.layout_combo.currentIndex()}))
+        apply.clicked.connect(lambda: self._request("screen_layout", {"value": self.layout_combo.currentData()}))
         layout.addWidget(apply)
         self.buttons.append(apply)
         self.slot = QComboBox()

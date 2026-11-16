@@ -1,4 +1,4 @@
-"""Validation stricte des instantanés JSON publiés par le script Lua."""
+"""Validate native observations and the historical JSON observation format."""
 
 from dataclasses import dataclass
 import json
@@ -156,11 +156,13 @@ def parse_message(payload: bytes) -> BridgeMessage:
     if not isinstance(data["session_id"], str) or re.fullmatch(r"[0-9a-f]{32}", data["session_id"]) is None:
         raise ProtocolError("Identifiant de session invalide.")
     _choice(data["event"], "event", EVENTS)
+    # Old snapshots remain readable. This compatibility label does not select
+    # an executable or start a producer; live sessions are melonDS-only.
     valid_emulator = data["emulator"] == "desmume" or (
         data["emulator"] == "melonds" and version == 2 and data["script_version"] == SCRIPT_VERSION
     )
     if not valid_emulator or not isinstance(data["script_version"], str) or data["script_version"] not in SUPPORTED_SCRIPT_VERSIONS[version]:
-        raise ProtocolError("Émulateur ou version du script incompatible.")
+        raise ProtocolError("Émulateur ou version du format d'observation incompatible.")
     _choice(data["game_id"], "game_id", GAME_IDS, nullable=True)
     _choice(data["game_region"], "game_region", GAME_REGIONS, nullable=True)
     code = data["game_code"]
@@ -185,9 +187,9 @@ def parse_message(payload: bytes) -> BridgeMessage:
     if version == 1 and "tracking" in capabilities:
         raise ProtocolError("Le suivi nécessite le protocole v2.")
     if "party_identity" in capabilities and (version != 2 or data["script_version"] not in IDENTITY_SCRIPT_VERSIONS):
-        raise ProtocolError("L'identité individuelle nécessite un script Lua 0.4.0/0.5.0 et le protocole v2.")
+        raise ProtocolError("L'identité individuelle nécessite le format d'observation 0.4.0/0.5.0 et le protocole v2.")
     if "party_form" in capabilities and (version != 2 or data["script_version"] != SCRIPT_VERSION):
-        raise ProtocolError("La forme nécessite le script Lua 0.5.0 et le protocole v2.")
+        raise ProtocolError("La forme nécessite le format d'observation 0.5.0 et le protocole v2.")
     _text(data["memory_profile"], "memory_profile", 120, nullable=True)
     _text(data["error"], "error", 500, nullable=True)
     _integer(data["party_size"], "party_size", 0, 6, nullable=True)
@@ -208,12 +210,12 @@ def parse_message(payload: bytes) -> BridgeMessage:
                 raise ProtocolError("Champs invalides dans un Pokémon de l'équipe.")
             for field in PARTY_IDENTITY_FIELDS & pokemon.keys():
                 if version != 2 or data["script_version"] not in IDENTITY_SCRIPT_VERSIONS:
-                    raise ProtocolError("L'identité individuelle nécessite un script Lua 0.4.0/0.5.0 et le protocole v2.")
+                    raise ProtocolError("L'identité individuelle nécessite le format d'observation 0.4.0/0.5.0 et le protocole v2.")
                 _integer(pokemon[field], field, 0, 0xFFFFFFFF, nullable=True)
                 _requires(capabilities, "party_identity", pokemon[field] is not None)
             if "form" in pokemon:
                 if version != 2 or data["script_version"] != SCRIPT_VERSION:
-                    raise ProtocolError("La forme nécessite le script Lua 0.5.0 et le protocole v2.")
+                    raise ProtocolError("La forme nécessite le format d'observation 0.5.0 et le protocole v2.")
                 _integer(pokemon["form"], "form", 0, 31, nullable=True)
                 _requires(capabilities, "party_form", pokemon["form"] is not None)
             _integer(pokemon["slot"], "slot", index, index)

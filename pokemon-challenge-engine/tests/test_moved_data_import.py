@@ -6,20 +6,20 @@ from pathlib import Path
 import pytest
 
 from app.core.run_manager import RunManager
-from app.services.emulator_settings_service import IniDocument
+from app.services.legacy_ini import IniDocument
 from app.services.melonds_run_service import MelonDSRunService
 from app.services.run_isolation_service import RunIsolationService
 from app.services.save_manager_service import SaveManagerService
 from app.services.user_data_import import execute_import, plan_import
 from test_melonds_run import component
-from test_run_isolation import create, environment, tree
+from legacy_run_fixtures import HistoricalFixture, create, environment, tree
 from test_save_conversion import dsv
 
 
 def moved_store(env, component, kind):
     source = env.tmp / "old"
     env.manager = RunManager(source / "runs")
-    env.service = RunIsolationService(env.manager, running_probe=lambda _: False)
+    env.service = HistoricalFixture(env.manager, running_probe=lambda _: False)
     env.save.write_bytes(dsv())
     run = env.service.isolate(create(env), import_save=env.save, import_states=True)
     if kind == "melonds":

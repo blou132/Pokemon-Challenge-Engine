@@ -156,20 +156,20 @@ class EmulatorWindowManager:
             raise ValueError("Dimensions de fenêtre invalides.")
         window = self.find(pid, executable)
         if window is None:
-            raise ValueError("Fenêtre DeSmuME absente ou ambiguë ; placement annulé.")
+            raise ValueError("Fenêtre melonDS absente ou ambiguë ; placement annulé.")
         # NOZORDER | NOACTIVATE: arranging must not redirect the user's keyboard.
         if not self.user.SetWindowPos(window.handle, None, *rect, 0x0004 | 0x0010):
-            raise OSError("Windows a refusé le placement de DeSmuME.")
+            raise OSError("Windows a refusé le placement de melonDS.")
         return self.find(pid, executable) or window
 
     def request_close(self, pid: int, *, executable: str | Path) -> None:
         """Ask the verified owned window to close normally; never terminate it.
 
-        WM_CLOSE lets DeSmuME flush saves or show its own confirmation dialog.
+        WM_CLOSE lets melonDS flush saves or show its own confirmation dialog.
         https://learn.microsoft.com/windows/win32/winmsg/wm-close
         """
         window = self.find(pid, executable)
         if window is None:
-            raise ValueError("Fenêtre DeSmuME absente ou ambiguë. Fermez-la manuellement puis reprenez la partie.")
+            raise ValueError("Fenêtre melonDS absente ou ambiguë. Fermez-la manuellement puis reprenez la partie.")
         if not self.user.PostMessageW(window.handle, 0x0010, 0, 0):
-            raise OSError("Windows a refusé la demande de fermeture de DeSmuME.")
+            raise OSError("Windows a refusé la demande de fermeture de melonDS.")

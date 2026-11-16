@@ -144,7 +144,7 @@ def test_random_possible_becomes_editable_only_when_actually_selected(page, cata
 
 
 def test_support_terminology_is_current_and_does_not_claim_enforcement(page, catalog):
-    assert page.rules_table.horizontalHeaderItem(1).text() == "Niveau de support"
+    assert len(page.rule_choices.controls) == len(catalog.rules)
     page.generate()
     summary = challenge_summary(page.challenge, catalog)
     assert "Suivi uniquement" in summary

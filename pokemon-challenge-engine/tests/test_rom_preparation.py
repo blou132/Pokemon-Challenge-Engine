@@ -12,7 +12,7 @@ import zipfile
 import pytest
 
 from app.services.rom_preparation_service import RomPreparationService
-from test_auto_discovery import rom_bytes, write_zip
+from synthetic_roms import rom_bytes, write_zip
 
 
 @pytest.fixture
@@ -264,12 +264,19 @@ def test_missing_provenance_field_invalidates_existing_cache(archive):
         service.prepare(source)
 
 
-def test_long_windows_cache_path_is_refused_before_extraction(archive):
+def test_long_cache_path_respects_filesystem_without_touching_source(archive):
     source, service = archive
+    before = source.read_bytes(), source.stat().st_mtime_ns
     service.cache_root = service.cache_root / ("long-" * 30)
-    with pytest.raises(ValueError, match="259"):
-        service.prepare(source)
-    assert not service.cache_root.exists()
+    try:
+        prepared = service.prepare(source)
+    except ValueError as exc:
+        # Some Windows installations still disable long filesystem paths.
+        assert "DeSmuME" not in str(exc)
+        assert not list(service.cache_root.glob("**/manifest.json"))
+    else:
+        assert prepared.path.is_file()
+    assert (source.read_bytes(), source.stat().st_mtime_ns) == before
 
 
 def test_short_hash_collision_cannot_reuse_another_member(archive):

@@ -16,7 +16,7 @@ from app.core.run_manager import RunManager
 from app.models.challenge import Challenge
 from app.models.profile import Profile, validate_profile_id
 from app.services.discovery_safety import file_hash, file_signature, local_path
-from app.services.emulator_settings_service import IniDocument
+from app.services.legacy_ini import IniDocument
 from app.services.run_isolation_service import PATHS, RunIsolationService
 
 
@@ -156,9 +156,7 @@ def _relocate_run(staged: Path, destination: Path, identifier: str) -> None:
     if kind == "melonds":
         service.validate(run)
     else:
-        # The temporary prefix must not shorten DeSmuME's supported destination
-        # path length. Only the final location will ever launch the emulator.
-        service._check_location(final_play)
+        # Historical files are validated only as migration inputs, never launched.
         service._validate_files(run)
     if not expected["save_path"].exists() and not service.save_may_be_missing(run):
         raise ValueError("Une sauvegarde attendue manque dans le dossier déplacé ; import refusé.")

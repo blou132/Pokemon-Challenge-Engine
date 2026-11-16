@@ -1,239 +1,174 @@
-# Mes parties — V0.4.1
+# Mes parties
 
-Une **partie (run)** représente une aventure persistante. Un **profil**, présenté
-comme un **modèle de challenge** dans l'interface, reste une configuration
-réutilisable. Plusieurs parties du même jeu peuvent coexister ; une seule reçoit
-le suivi actif à la fois.
+Guide du parcours de la refonte melonDS, mis à jour le 15 novembre 2026.
+Les validations historiques V0.4.1 restent dans le [rapport de vérification](verification.md).
+Elles ne valident pas automatiquement cette interface ni son nouvel EXE.
 
-**Mes parties** est la page d'ouverture et l'entrée principale pour créer,
-reprendre et gérer ses aventures. La gestion des modèles est un accès secondaire
-depuis cette bibliothèque. Cette organisation ne modifie ni le stockage des
-profils et des parties, ni les données existantes.
+Une **partie (run)** est une aventure persistante, avec sa propre ROM, ses
+sauvegardes et sa progression. Un **challenge**, enregistré comme profil,
+est une configuration réutilisable. Plusieurs aventures du même jeu peuvent
+coexister ; une seule reçoit le suivi actif à la fois.
 
-La bibliothèque affiche également l'état de l'installation et des quatre jeux.
-La recherche démarre automatiquement avec PCE et une vérification légère se
-relance à l'ouverture de **Mes parties**. Un seul jeu prêt suffit : les autres
-restent **Jeu non trouvé** sans empêcher sa création ou son lancement. Le diagnostic
-est accessible pour une ambiguïté, un support Lua manquant ou un choix avancé.
+L'application s'ouvre sur **Accueil**. **Mes parties** sert à retrouver, reprendre,
+archiver et supprimer les aventures. **Challenges** est une rubrique distincte
+pour créer, modifier, dupliquer et supprimer les modèles. **Règles** explique
+les règles sans remplacer les vérifications de compatibilité de la création.
 
-## Créer une partie
+## Créer une aventure
 
-Dans **Mes parties → Nouvelle partie**, choisissez le jeu et une source :
+1. Dans **Accueil**, choisir l'un des neuf jeux puis **Préparer une partie**.
+2. Dans la page intégrée, choisir **Configuration** : **Partie classique** ou un
+   challenge enregistré compatible. Le **Nom de la partie** est proposé et modifiable.
+3. Cliquer sur **Créer la partie**. La copie et les contrôles s'effectuent hors du
+   thread graphique. Le jeu reste fixé ; revenir à l'Accueil pour en choisir un autre.
+4. La carte apparaît dans **Mes parties**. Cliquer ensuite sur **Jouer** : créer
+   une aventure ne lance pas automatiquement l'émulateur.
 
-- **Partie classique** : zéro règle, aucun paramètre de challenge à remplir.
-- **Depuis un modèle existant** : son nom et ses règles sont affichés avant
-  d'être copiés dans la partie.
-- **Challenge personnalisé** : **Configurer les règles** ouvre le même éditeur
-  et le même moteur que la création de modèles. Preset, règles obligatoires,
-  possibles ou interdites, nombre de règles en mode aléatoire, seed et paramètres
-  existants sont disponibles. Monotype, Level Cap et Catch Limit ne montrent
-  leurs paramètres que lorsqu'ils sont actifs. Leur présence dans l'éditeur
-  n'ajoute aucune application stricte dans le jeu.
+Le bouton **Nouvelle partie** de Mes parties ramène au choix du jeu. Pour composer
+une configuration, utiliser **Challenges** puis l'enregistrer avant de créer
+l'aventure. **Créer une partie** depuis un challenge présélectionne ce modèle et
+son jeu. Les règles, paramètres et seed sont copiés dans l'aventure ; modifier ou
+supprimer le modèle ne change pas les parties créées. La provenance des transformations
+reste associée à l'aventure. La progression historique du profil reste conservée
+dans son volet dédié et n'est pas fusionnée avec la nouvelle aventure.
 
-**Utiliser cette configuration** valide les contraintes avec le moteur existant.
-Un aperçu déjà à jour est conservé exactement ; un aperçu périmé est régénéré
-avec les réglages courants. Le résultat revient dans la fenêtre de création,
-où vous confirmez le nom et les références. Annuler l'éditeur conserve la
-configuration précédente. Changer de jeu invalide un challenge personnalisé
-préparé pour l'autre jeu.
+melonDS, la ROM maîtresse, les dossiers et les paramètres de lancement sont
+résolus automatiquement. La bibliothèque permanente se trouve à
+`%LOCALAPPDATA%\Pokemon-Challenge-Engine\library`, en développement, avec l'EXE
+et en mode portable. Les jeux déjà importés ne sont pas réimportés lors des mises
+à jour. Si un jeu manque, utiliser **Paramètres → Bibliothèque de jeux** ; une
+ancienne référence externe ne remplace pas silencieusement la maîtresse absente.
 
-Une configuration directe crée un `rules_snapshot` complet, avec
-`profile_id = null` : aucun profil intermédiaire n'est écrit. La seed et le
-preset d'origine restent conservés dans le snapshot et la partie.
+Chaque nouvelle aventure vérifie le SHA-256 de sa maîtresse et produit une copie
+indépendante. Les outils Randomizer, Monotype ou Shiny reçoivent uniquement une
+copie privée. Les sources, maîtresses et leur manifeste restent protégés.
+Une préparation échouée après création du suivi conserve la partie et les données
+récupérables, avec une erreur explicite. La présence d'une carte ne prouve pas
+que la copie est prête ou que le jeu a démarré.
 
-Choisissez ensuite le nom et le début de l'aventure :
+Une aventure neuve n'hérite d'aucune sauvegarde précédente. Le jeu crée lui-même
+sa sauvegarde `.sav` dans son dossier ; PCE ne fabrique pas de sauvegarde Pokémon.
+**Gen IV reste limité aux parties classiques** : pas de challenge, transformation,
+import de sauvegarde ou suivi d'équipe par un lecteur Gen V.
 
-- **Nouvelle aventure — sans ancienne sauvegarde**, par défaut : aucune sauvegarde
-  détectée n'est reprise. Le jeu créera normalement son `.dsv` dans le dossier de
-  cette partie ; PCE ne fabrique pas de faux fichier de sauvegarde.
-- **Importer une sauvegarde existante** : choisissez un `.dsv`, ou utilisez le
-  bouton de sauvegarde détectée/configurée. La confirmation indique le fichier
-  source ; il sera copié dans la partie et restera intact à son emplacement d'origine.
+## Importer des données précédentes
 
-Quand la découverte a résolu l'installation, le premier jeu prêt est proposé
-depuis l'entrée générale **Nouvelle partie**. Un jeu ou modèle explicitement demandé
-conserve la priorité. La découverte ne remplit jamais le champ de sauvegarde d'une
-nouvelle aventure. Changer de jeu efface l'import sélectionné pour le jeu précédent.
-Un rafraîchissement conserve un fichier explicitement choisi dans le mode import.
+Les imports se trouvent dans **Paramètres → Données et sauvegardes**, à l'écart
+du formulaire normal :
 
-L'environnement de lancement détecté pour le jeu est proposé. Sans sauvegarde
-existante, une nouvelle partie reste possible. Sans environnement prêt, la partie
-peut être créée ; le lancement explique l'élément manquant dans **Installation &
-diagnostic**. Aucun chemin n'est exigé pour les autres jeux non installés.
+- **Importer une ancienne installation…** copie les aventures, modèles et
+  préférences compatibles. Choisir le dossier contenant `runs` et `profiles`.
+  Les collisions sont refusées et les préférences déjà présentes sont conservées.
+- **Importer une sauvegarde de jeu…** crée une nouvelle partie classique Gen V
+  depuis une batterie `.sav` ou `.dsv` reconnue. Choisir le jeu correspondant
+  exactement au fichier. La source est conservée ; les save states ne sont pas
+  des sauvegardes batterie.
 
-Après l'écriture atomique et la relecture réussies, **Mes parties** affiche
-immédiatement la nouvelle carte, son compteur mis à jour et **Partie créée**.
-La carte est mise en évidence. Si les filtres précédents la masquaient, ils
-sont réinitialisés avec une indication ; les filtres compatibles sont gardés.
-Il n'est pas nécessaire de cliquer sur Actualiser.
+Une ancienne partie DeSmuME reste visible avec son identité, ses règles et son
+historique. **Détails et règles → Sauvegardes → Copier cette aventure vers melonDS…**
+prépare une migration explicite avant de jouer. La ROM est copiée et vérifiée,
+sans nouvelle randomisation. La dernière sauvegarde du jeu compatible est copiée
+puis convertie dans le nouvel espace `play-melonds/`. L'ancien `play/`, les fichiers
+de provenance, backups et save states sont conservés. Les save states DeSmuME
+ne sont pas convertis. Fermer les anciens processus associés avant la copie ;
+PCE ne lance ni ne désinstalle DeSmuME.
 
-Cette première confirmation concerne le suivi `run.json`. La préparation de la
-ROM et de l'environnement indépendant s'effectue ensuite hors du thread graphique,
-avant le lancement. Si la copie ou sa validation échoue, la partie reste visible
-et l'erreur bloque le lancement ; **Partie créée** ne prouve pas que le jeu a démarré.
-
-Depuis **Mes parties → Modèles de challenge → Créer une partie**, le modèle
-sélectionné est proposé.
-Les règles, leurs paramètres et la seed sont copiés dans `rules_snapshot`.
-Modifier ensuite le profil ne modifie pas la partie créée. La progression
-historique V0.3 du profil est conservée dans son stockage et n'est pas fusionnée
-automatiquement avec une nouvelle partie.
-
-**Modèles de challenge → Configurer un modèle** permet de préparer une configuration
-réutilisable. Reprendre ses réglages permet d'en enregistrer une copie ; cette
-action ne modifie aucune aventure. **← Mes parties** ramène à la
-bibliothèque. Le volet replié **Ancien suivi par profil** conserve le suivi
-manuel historique et le lancement direct dans DeSmuME pour les profils existants.
-
-Une partie **Classique** possède zéro règle active. Elle conserve néanmoins
-ses sessions, son temps suivi, son équipe observée, sa zone, ses notes et ses
-événements manuels. Deux nouvelles parties du même jeu reçoivent des copies ROM
-nommées avec leurs UUID, des environnements DeSmuME et des dossiers de sauvegarde
-distincts. Importer la même source dans deux parties produit deux copies séparées.
-Les anciennes parties peuvent encore partager une référence historique tant que
-leur association indépendante n'a pas été explicitement préparée.
+Les formats acceptés, refus et contrôles sont détaillés dans la
+[migration](melonds-migration.md) et la [distribution Windows](windows-distribution.md).
 
 ## Retrouver et reprendre
 
-La bibliothèque affiche des cartes et permet de combiner recherche par nom,
-génération, jeu, challenge et statut. Les tris disponibles portent sur la
-dernière session, la création, le nom et le temps suivi.
+La liste combine recherche par nom, génération, jeu, challenge et statut. Les
+tris portent sur la dernière session, la création, le nom et le temps suivi.
+Après création, la carte est mise en évidence ; seuls les filtres qui la
+masqueraient sont réinitialisés, avec une indication. Le résumé discret de
+bibliothèque donne accès à ses vérifications.
 
-**Reprendre** sélectionne l'identifiant existant, restaure sa configuration et
-prépare le Mode Jeu avec le contrôle de l'environnement V0.3.6. Cette action ne
-crée pas une nouvelle partie. Un changement de partie suivie est explicite ;
-une connexion d'un autre jeu ne doit pas alimenter la progression actuelle.
+**Jouer** ou **Reprendre** vérifie l'environnement de cette aventure, active son
+identifiant puis ouvre l'espace de jeu intégré. Ses fichiers indépendants priment
+sur les préférences globales. Une copie ROM altérée ou une sauvegarde déjà
+observée devenue absente bloque la reprise ; aucun autre fichier n'est associé
+en silence. Une aventure déjà isolée peut être reprise sans ses anciennes sources.
 
-La vérification porte uniquement sur cette partie. Ses références encore valides
-priment sur les préférences globales éventuellement modifiées pour un autre
-lancement. Si une ROM ou un exécutable a disparu, une recherche locale bornée
-peut retrouver un candidat unique. Une ROM récupérée doit respecter l'empreinte
-figée de la partie ; une ambiguïté ou une autre copie bloque la reprise avec une
-explication. La sauvegarde déjà liée n'est pas remplacée par une autre détection.
-Une partie déjà isolée est contrôlée dans son propre dossier ; une copie manquante
-ou modifiée bloque la reprise au lieu de réassocier automatiquement l'original partagé.
+L'identifiant demandé, le contrôleur actif et `runs/active.json` doivent
+correspondre. Une réponse asynchrone ancienne ne peut pas remplacer la partie
+demandée. Une préparation ou une écriture préalable au lancement doit se terminer
+avant de demander une autre aventure.
 
-L'ouverture du Mode Jeu attend la confirmation de l'activation demandée. Le
-UUID demandé, celui du contrôleur et celui de `runs/active.json` doivent
-correspondre. Une incohérence affiche **La partie active ne correspond pas à
-celle demandée** ; elle ne permet pas de continuer silencieusement avec
-l'ancienne partie. Nom, temps, équipe, zone, événements et compteurs de la
-nouvelle partie ne sont pas repris de la précédente.
+Si une session tourne encore, **Fermer la session et continuer** rappelle de
+sauvegarder dans le jeu, demande la fermeture normale du processus melonDS suivi,
+attend son arrêt puis arrête le suivi avant la reprise suivante. Un dialogue natif
+ou un délai dépassé est signalé ; PCE ne force pas la terminaison. Le retour vers
+Mes parties depuis le jeu attend également l'arrêt du moteur. Après redémarrage
+de PCE, la sélection persistante est retrouvée sans lancer automatiquement le jeu.
 
-Si l'émulateur ou Lua suit encore une autre partie, la nouvelle partie reste
-enregistrée et visible dans la bibliothèque. **Fermer la session et continuer**
-demande une confirmation et rappelle de sauvegarder dans le jeu. PCE demande une
-fermeture normale du processus qu'il suit, attend son arrêt, puis arrête Lua et
-prépare la partie demandée. Une confirmation attendue dans DeSmuME ou un délai
-dépassé laisse un message explicite ; PCE ne force pas la fermeture. L'ancien Mode
-Jeu ne s'ouvre pas au nom de la nouvelle partie. Les réponses asynchrones d'une demande devenue ancienne ne
-peuvent pas remplacer la sélection demandée. Après fermeture et réouverture
-de PCE, la sélection persistante est retrouvée sans ouvrir automatiquement le
-Mode Jeu ni lancer l'émulateur.
+Les statuts sont **Préparation**, **En cours**, **Terminée**, **Abandonnée** et
+**Archivée**. Pour reprendre une partie terminée, abandonnée ou archivée, la remettre
+explicitement en préparation ou en cours. Aucun statut « partie perdue » n'est déduit.
 
-Statuts : **Préparation**, **En cours**, **Terminée**, **Abandonnée**, **Archivée**.
-Le statut peut être modifié depuis la fiche après confirmation. Pour reprendre
-une partie terminée, abandonnée ou archivée, remettez-la explicitement en
-préparation ou en cours. Aucun statut « partie perdue » n'est déduit.
+## Consulter et corriger la progression
 
-## Fiche détaillée
+**Détails et règles** comporte six sections : Aperçu, Progression, Équipe, Règles,
+Historique et Sauvegardes. Elles présentent les règles copiées, notes, dates,
+événements, badges et captures consignés, équipe observée et fichiers associés.
+Le panneau en jeu s'adapte aux règles actives ; les informations inconnues restent
+signalées comme telles. Gen IV ne reçoit pas de suivi d'équipe Gen V.
 
-| Section | Contenu |
-| --- | --- |
-| Aperçu | Jeu, génération, règles, statut, dates, temps suivi et notes |
-| Progression | Badges manuels, captures manuelles, morts, zone et cimetière virtuel |
-| Équipe | Dernière équipe observée, espèce, niveau, PV et statut vivant/mort PCE |
-| Règles | Règles copiées et snapshot exact accessible dans les détails techniques |
-| Historique | Chronologie lisible, avec source automatique, manuelle ou système |
-| Sauvegardes | Fichier Pokémon associé, gestionnaire de sauvegardes et préparation des copies indépendantes |
+Les captures et badges restent manuels. Un ajout à l'équipe ne prouve pas une
+capture. Le temps affiché est celui des sessions suivies par PCE, pas la durée
+interne de la sauvegarde Pokémon. Les règles observées ne prétendent pas bloquer
+les actions en combat.
 
-À l'ouverture de **Sauvegardes**, le dernier backup enregistré est recherché
-dans le manifeste existant, pour le chemin exact du fichier lié. Deux
-sauvegardes du même jeu, même si elles portent le même nom dans deux dossiers,
-ne sont pas confondues. Cette consultation n'écrit aucun fichier.
+Le menu **Actions manuelles** permet les captures, notes, badges et déclarations
+nécessaires aux règles actives. Pour une mort, choisir un individu connu conserve
+son identité ; saisir seulement un nom crée une déclaration manuelle sans attribuer
+arbitrairement un Pokémon de même espèce. Les observations de K.O. à vérifier
+peuvent être confirmées dans la fiche. Une correction conserve l'événement initial
+et son historique. Un mort confirmé reste mort dans PCE après un soin ; aucun
+Pokémon n'est déplacé ni modifié dans le jeu. Voir [permanent-death.md](permanent-death.md).
 
-Une valeur inconnue affiche **Non renseigné**. Le nombre de captures n'est pas
-déduit d'un agrandissement de l'équipe ni de l'apparition d'une espèce. Les
-badges restent une saisie **MANUELLE**. Le temps affiché est celui des sessions
-suivies par PCE, et non la durée enregistrée à l'intérieur du jeu.
+## Sauvegardes, save states et backups
 
-## Actions et cimetière
+La progression PCE dans `run.json`, la batterie Pokémon `.sav`, les save states
+melonDS et les backups sont distincts. Sauvegarder dans le menu du jeu avant de
+fermer : PCE ne déclenche pas cette action à votre place.
 
-Le menu **Actions manuelles** du Mode Jeu regroupe captures, ajout de mort en
-secours, ajout/retrait de badge et notes. Les captures et badges restent clairement
-manuels ; les lectures de combat/capture et de badges ne sont pas validées.
-La mort permanente est automatique seulement avec Nuzlocke et Mort permanente
-actifs, une identité fiable et une transition reçue de PV positifs vers zéro.
+Les sauvegardes de l'aventure sont accessibles depuis sa fiche ou le panneau en
+jeu. Les chemins restent propres à cette partie. Le dernier backup est recherché
+pour le chemin exact de la sauvegarde ; deux fichiers de même nom dans des aventures
+différentes ne sont pas confondus. L'inventaire seul n'écrit aucun fichier.
 
-Les captures, morts et notes disposent d'un formulaire. Pour une mort, la
-sélection d'un individu connu conserve son identité technique ; saisir un nom
-libre crée une déclaration manuelle sans attribuer arbitrairement un individu
-de même espèce. Le PID brut n'est pas affiché dans les cartes, l'équipe ou la
-chronologie principale.
+Les backups automatiques sont désactivés par défaut. Les préférences permettent
+un backup au lancement, à la fermeture ou périodique, avec intervalle et rétention.
+Pour une nouvelle aventure, le backup de lancement attendu est différé jusqu'à
+l'apparition de la première sauvegarde. La rétention ne supprime que les copies
+créées et reconnues par PCE. Un backup manuel reste possible.
 
-Les observations de K.O. nécessitant vérification apparaissent dans la fiche.
-**Vérifier / confirmer la mort sélectionnée** ouvre une saisie manuelle
-préremplie. La confirmation d'un nom sans identité fiable inscrit la mort dans
-le cimetière virtuel ; elle ne rend pas fiable l'identification automatique du
-Pokémon dans les observations suivantes.
+La restauration demande confirmation et l'arrêt de melonDS. La sauvegarde actuelle
+est conservée dans un backup de sécurité avant remplacement. Les commandes de
+save states utilisent les slots natifs de l'aventure et attendent leur accusé ;
+la politique de la partie peut les interdire, notamment si l'absence de combat
+n'est pas confirmée. Charger un état rembobine le jeu sans effacer l'historique PCE.
 
-**Annuler / corriger une mort** exige une confirmation. La mort corrigée ne
-compte plus dans le cimetière actif, mais son événement d'origine et la
-correction restent dans l'historique. Un mort confirmé avec identité stable
-reste mort dans PCE après un soin ou son départ de l'équipe. Aucun déplacement
-vers une boîte PC ni aucune écriture dans le jeu n'est effectué.
+## Archiver ou supprimer
 
-## Isoler une ancienne partie ou la supprimer
+**Archivée** conserve tous les fichiers et la progression. **Supprimer cette
+partie…** exige l'arrêt de sa session et présente le dossier, la taille et
+l'inventaire exact des fichiers concernés. L'annulation est le choix par défaut.
+Une modification après cet aperçu exige une nouvelle vérification. Les références
+croisées vers une autre aventure, liens ou parties illisibles bloquent la suppression.
 
-Dans **Détails → Sauvegardes**, **Préparer des copies indépendantes** propose de
-copier la ROM, l'environnement DeSmuME, la sauvegarde associée et les save states
-identifiés par le nom de cette ROM dans les dossiers configurés. Fermez d'abord
-DeSmuME et Lua. Après confirmation, PCE termine et publie son suivi avant les
-copies ; les règles, compteurs et historique restent conservés. Les originaux
-restent en place. Une partie déjà isolée est vérifiée, jamais réimportée par-dessus
-ses sauvegardes. Voir les chemins et limites dans [run-storage.md](run-storage.md).
+La suppression reste bornée au dossier de l'aventure : elle ne suit pas les
+références externes et ne touche ni aux archives sources, ni aux maîtresses, ni
+au manifeste de bibliothèque. Les mises à jour du moteur conservent aussi l'ancien
+composant et ses préférences sans remplacer ROM, sauvegardes, états ou backups.
+Voir [l'isolation](run-isolation.md), [le stockage](run-storage.md) et
+[l'autosave](run-autosave.md).
 
-**Supprimer cette partie** demande d'abord l'arrêt de la session. La confirmation
-présente le dossier, le nombre et la taille des fichiers ; **Afficher les détails**
-donne l'inventaire des fichiers/dossiers supprimés et des références externes
-conservées. L'annulation est le choix par défaut. Une modification des fichiers
-depuis cet aperçu exige une nouvelle vérification. Les chemins partagés avec une
-autre partie, les liens et les parties illisibles bloquent la suppression.
-**Archivée** reste une alternative qui conserve les fichiers et la progression.
+## Validation
 
-## Sauvegardes distinctes
-
-La progression PCE est sauvegardée automatiquement dans le stockage persistant
-des parties. Le fichier `.dsv` est une donnée séparée, propre à la partie après
-isolation. Ses backups utilisent aussi le dossier de cette aventure. Le gestionnaire
-existant conserve ses confirmations de restauration et ses contrôles de
-fermeture de DeSmuME. PCE ne force aucune sauvegarde en jeu.
-
-Les entrées **Actions manuelles** du Mode Jeu utilisent les mêmes formulaires. La V0.4.1
-prépare l'autoload Lua avec **Jouer** lorsqu'il a été accepté pour un
-environnement compatible. Le mode manuel reste disponible si cette préparation
-est impossible ou n'a pas été activée. Le statut connecté exige toujours un
-message réellement reçu. Le fonctionnement et les limites de l'autoload sont
-décrits dans [desmume-bridge.md](desmume-bridge.md).
-
-Les détails techniques de persistance et de récupération sont décrits
-dans [run-storage.md](run-storage.md) et [run-autosave.md](run-autosave.md) ; les
-limites de détection dans [permanent-death.md](permanent-death.md).
-
-## Vérification de l'interface
-
-Les tests Qt utilisent des parties synthétiques sur un stockage temporaire :
-bibliothèques de 0, 1 et 20 parties, recherche, filtres, tris, reprise d'un UUID
-existant, six sections, saisie manuelle, confirmation de correction et de
-statut, observations à vérifier, identité conservée ou explicitement inconnue.
-Les tailles 1366×768 et 1920×1080 sont couvertes ; les listes restent
-défilantes. Ces vérifications d'interface ne constituent pas une validation
-réelle d'une mort survenue dans un combat Pokémon.
-
-Les régressions V0.4.1 couvrent aussi les trois sources de création, les règles
-personnalisées indépendantes des profils, les paramètres actifs, la seed et les
-presets conservés, l'annulation, les changements de jeu, la référence de
-sauvegarde explicitement choisie, l'apparition immédiate de la carte et les
-filtres qui pouvaient cacher la nouvelle partie. Les tests du contrôleur
-vérifient séparément l'ordre d'activation et le passage exact de la partie A
-à la partie B.
+Les tests automatiques utilisent des racines temporaires et des données
+synthétiques : création au jeu fixé, modèles indépendants, activation, reprise,
+concurrence, sauvegardes, migration et suppression contrôlée. Les essais réels,
+les captures et la validation d'un EXE reconstruit doivent être rapportés avec
+leur date et leur périmètre ; ce guide ne les déclare pas accomplis.

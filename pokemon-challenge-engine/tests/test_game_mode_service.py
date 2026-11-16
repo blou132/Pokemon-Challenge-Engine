@@ -17,7 +17,7 @@ class Windows:
         return False
 
     def find(self, pid, executable=None):
-        return SimpleNamespace(title="DeSmuME — fixture synthétique")
+        return SimpleNamespace(title="melonDS — fixture synthétique")
 
     def arrange(self, pid, rect, *, executable):
         return pid, rect, executable
@@ -49,8 +49,8 @@ def test_legacy_paths_migrate_in_memory_without_changing_old_config(tmp_path):
     legacy = AppConfig(retrobat_path="retrobat", desmume_path="emulator.exe", rom_paths={"white": "white.nds"})
     store = GameModeConfigStore(tmp_path, legacy)
     value = store.load()
-    assert value["launch_profiles"]["white"]["rom_path"] == "white.nds"
-    assert all(profile["emulator_path"] == "emulator.exe" for profile in value["launch_profiles"].values())
+    assert value["launch_profiles"]["white"]["rom_path"] == ""
+    assert all(profile["emulator_path"] == "" for profile in value["launch_profiles"].values())
     assert not list(tmp_path.iterdir())
     store.save(value)
     assert store.load() == value
@@ -122,11 +122,10 @@ def test_defaults_never_modify_ini_or_backup_save_at_launch(service, monkeypatch
     def forbidden(*args):
         raise AssertionError("no implicit mutation")
     monkeypatch.setattr(service, "_backup", forbidden)
-    monkeypatch.setattr(service, "_apply_launch_settings", forbidden)
     process = service.launch("white")
     assert process.pid == service.state.pid and service.state.running
     assert service.state.confirmed_speed is None
-    assert service.tick().window_title == "DeSmuME — fixture synthétique"
+    assert service.tick().window_title == "melonDS — fixture synthétique"
     assert not service.store.path.exists()
 
 
@@ -193,8 +192,9 @@ def test_session_time_request_and_window_placement_are_truthful(service):
     service.launch("white")
     service.test_clock.now += 12
     assert service.tick().elapsed_seconds == 12
-    result = service.request_speed("x2")
-    assert result.requested_speed == "x2" and result.confirmed_speed is None
+    with pytest.raises(ValueError, match="indisponibles"):
+        service.request_speed("x2")
+    assert service.state.confirmed_speed is None
     assert service.arrange((100, 100, 600, 600))[:2] == (123, (100, 100, 600, 600))
     with pytest.raises(ValueError):
         service.launch("white")
@@ -205,8 +205,8 @@ def test_session_time_request_and_window_placement_are_truthful(service):
 
 def test_window_matching_never_selects_an_ambiguous_or_foreign_executable(monkeypatch, tmp_path):
     manager = EmulatorWindowManager()
-    executable = str((tmp_path / "desmume.exe").resolve())
-    one = EmulatorWindow(1, 7, "DeSmuME", executable, (0, 0, 400, 600))
+    executable = str((tmp_path / "melonDS.exe").resolve())
+    one = EmulatorWindow(1, 7, "melonDS", executable, (0, 0, 400, 600))
     monkeypatch.setattr(manager, "windows", lambda pid=None: [one])
     assert manager.find(7, executable) == one
     assert manager.find(7, tmp_path / "foreign.exe") is None
@@ -219,12 +219,12 @@ def test_window_matching_never_selects_an_ambiguous_or_foreign_executable(monkey
 def test_running_check_covers_processes_without_windows(monkeypatch, tmp_path):
     manager = EmulatorWindowManager()
     manager.available = True
-    executable = str((tmp_path / "DeSmuME.exe").resolve())
+    executable = str((tmp_path / "melonDS.exe").resolve())
     monkeypatch.setattr(manager, "windows", lambda *args: [])
-    monkeypatch.setattr(manager, "_processes", lambda: [(8, "unrelated.exe"), (9, "DeSmuME.exe")])
+    monkeypatch.setattr(manager, "_processes", lambda: [(8, "unrelated.exe"), (9, "melonDS.exe")])
     monkeypatch.setattr(manager, "_executable", lambda pid: executable)
     assert manager.running_executable(executable)
-    monkeypatch.setattr(manager, "_executable", lambda pid: str(tmp_path / "other" / "DeSmuME.exe"))
+    monkeypatch.setattr(manager, "_executable", lambda pid: str(tmp_path / "other" / "melonDS.exe"))
     assert not manager.running_executable(executable)
     monkeypatch.setattr(manager, "_executable", lambda pid: "")
     with pytest.raises(OSError, match="confirmer"):
@@ -235,4 +235,4 @@ def test_running_check_refuses_to_certify_unsupported_platform():
     manager = EmulatorWindowManager()
     manager.available = False
     with pytest.raises(OSError, match="Windows"):
-        manager.running_executable("DeSmuME.exe")
+        manager.running_executable("melonDS.exe")

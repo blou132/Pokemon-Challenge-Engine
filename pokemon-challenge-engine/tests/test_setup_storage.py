@@ -12,7 +12,7 @@ from app.services.installation_journal import InstallationJournal
 from app.services.local_storage_service import LocalStorageService
 from app.services.rom_preparation_service import RomPreparationService
 from app.services.setup_state import SetupStateStore
-from test_auto_discovery import rom_bytes, write_zip
+from synthetic_roms import rom_bytes, write_zip
 
 
 def test_setup_first_read_does_not_create_files(tmp_path):
@@ -189,8 +189,7 @@ def test_cleanup_does_not_claim_unknown_or_modified_cache_files(tmp_path, change
 def stopped_session(tmp_path, name="a" * 32):
     folder = tmp_path / "runtime" / "bridge" / name
     folder.mkdir(parents=True)
-    (folder / "connect.lua").write_text("-- Charger ce fichier dans DeSmuME > Tools > Lua Scripting.\n", encoding="utf-8")
-    (folder / "config.lua").write_text("-- Configuration locale générée ; ne pas versionner.\nreturn {}\n", encoding="utf-8")
+    (folder / "melonds-session.json").write_text(json.dumps({"session_id": name, "emulator": "melonds"}), encoding="utf-8")
     (folder / "stop").touch()
     (folder / "sequence.txt").write_text("2", encoding="utf-8")
     (folder / "pending-0000000002.txt").write_text("", encoding="utf-8")
@@ -264,7 +263,7 @@ def test_cleanup_detects_replaced_file_even_with_preserved_size_and_timestamp(tm
     assert events[-1][0] == "storage_cleanup_failed" and events[-1][1]["removed"] == []
 
 
-@pytest.mark.parametrize("filename", ["connect.lua", "config.lua"])
+@pytest.mark.parametrize("filename", ["melonds-session.json"])
 def test_unreadable_script_is_preserved_without_breaking_storage_summary(tmp_path, filename):
     folder = stopped_session(tmp_path)
     (folder / filename).write_bytes(b"\xff\xfeinvalid UTF8")

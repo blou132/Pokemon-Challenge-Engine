@@ -25,13 +25,6 @@ MAX_CENTRAL_BYTES = 4 * 1024 * 1024
 REGIONS = {"F": "FR", "O": "EN", "E": "EN", "P": "EN", "D": "DE", "I": "IT", "J": "JP", "K": "KO", "S": "ES"}
 
 
-def _check_desmume_path(path: Path) -> None:
-    # DeSmuME conserve des buffers Win32 MAX_PATH (260, terminaison comprise).
-    if len(str(path).encode("utf-16-le")) // 2 > 259:
-        raise ValueError("Chemin ROM trop long pour DeSmuME (259 caractères maximum). "
-                         "Déplacez PCE ou son cache vers un dossier plus court ; la source reste intacte.")
-
-
 def identity(header: bytes) -> tuple[str, str, str, int]:
     if len(header) < 32:
         raise ValueError("En-tête Nintendo DS incomplet.")
@@ -154,7 +147,6 @@ class RomPreparationService:
         source = local_path(source_path)
         candidates = inspect_rom_source(source)
         if source.suffix.lower() == ".nds":
-            _check_desmume_path(source)
             if member is not None:
                 raise ValueError("Un fichier .nds n'a pas de membre d'archive.")
             selected = candidates[0]
@@ -180,7 +172,6 @@ class RomPreparationService:
         member_hash = hashlib.sha256(selected.archive_member.encode("utf-8")).hexdigest()
         parent = local_path(self.cache_root / selected.game_id / source_hash)
         target = local_path(parent / member_hash[:16])
-        _check_desmume_path(target / _safe_member(selected.archive_member))
         if target.exists():
             reused = self._reuse(target, selected, source_hash)
             if before != file_signature(source):

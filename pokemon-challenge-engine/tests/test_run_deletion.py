@@ -78,9 +78,9 @@ def test_process_surviving_pce_closure_blocks_removal_before_touching_files(tmp_
     service = RunDeletionService(manager, running_probe=lambda executable: running[0])
     plan = service.preview(run.run_id)
     running[0] = True
-    with pytest.raises(ValueError, match="Fermez DeSmuME"):
+    with pytest.raises(ValueError, match="Fermez"):
         service.preview(run.run_id)
-    with pytest.raises(ValueError, match="Fermez DeSmuME"):
+    with pytest.raises(ValueError, match="Fermez"):
         service.delete(plan)
     assert snapshot(folder) == before
 

@@ -23,6 +23,7 @@ UPSTREAM_COMMIT = "b86390e4428bf38ce4c1ce0e9ca446d6d25955e8"
 VERIFIED_MANIFEST_SHA256 = frozenset({
     "ae761a26559aa9fb4d1eb4552f9a16a9644a115d0f0d6379b9b03262986b2cdf",
     "eb1b83aacadd11d79fe760f1477fd784ac36172a2e81adec6dca04148beb9ff9",
+    "6bd37c7aaf36a4c44d8c3e7b1adb9cdf6887df1af48147519adc50a36d98d543",
 })
 
 
@@ -75,6 +76,15 @@ def find_installation(base_dir: Path) -> Path | None:
             except (OSError, ValueError, KeyError, TypeError):
                 continue
     return None
+
+
+def supports_embedded_display(executable: Path) -> bool:
+    """The display declaration must belong to the verified runtime manifest."""
+    package = verify_installation(executable)
+    if "pce-source.json" not in package["files"]:
+        return False
+    information = json.loads((executable.parent / "pce-source.json").read_text(encoding="utf-8"))
+    return isinstance(information, dict) and information.get("display") == "windows-framebuffer-v1"
 
 
 def initial_config(root: Path) -> str:
@@ -173,5 +183,6 @@ class MelonDSLauncher:
         executable = Path(self.options["emulator_path"])
         with external_dll_search():
             return subprocess.Popen([str(executable), self.options["rom_path"]], cwd=executable.parent,
-                                    env=child_environment(self.bridge_environment), shell=False,
+                                    env=child_environment(self.bridge_environment | {
+                                        "PCE_EMBEDDED": "1", "PCE_PARENT_PID": str(os.getpid())}), shell=False,
                                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)

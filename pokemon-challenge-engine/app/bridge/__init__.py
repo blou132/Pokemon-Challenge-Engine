@@ -1,4 +1,4 @@
-"""Contrats de la passerelle locale DeSmuME, sans dépendance à Qt."""
+"""Contrats de la passerelle locale melonDS, sans dépendance à Qt."""
 
 from app.bridge.protocol import BridgeMessage, ProtocolError, parse_message
 from app.bridge.state import BridgeState

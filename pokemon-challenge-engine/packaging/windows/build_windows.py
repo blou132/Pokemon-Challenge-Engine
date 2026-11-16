@@ -39,12 +39,24 @@ def digest(path):
 
 def source_snapshot():
     """Track all inputs that may enter the executable or its corresponding sources."""
-    folders = ("app", "data", "lua", "tools", "packaging/windows", "docs")
-    suffixes = {".py", ".json", ".lua", ".java", ".md", ".txt", ".vbs", ".ps1"}
+    folders = ("app", "data", "tools", "packaging/windows", "docs")
+    suffixes = {".py", ".json", ".java", ".md", ".txt", ".vbs", ".ps1", ".svg"}
     files = [PROJECT / "README.md"]
     files.extend(path for folder in folders for path in (PROJECT / folder).rglob("*")
                  if path.is_file() and (path.suffix in suffixes or path.name == "COPYING"))
     return {path.relative_to(PROJECT).as_posix(): digest(path) for path in sorted(files)}
+
+
+def copy_application_sources(bundle: Path, inputs: dict):
+    """Ship exactly the recorded inputs, including nested documentation."""
+    if any(forbidden_distribution_path(Path(name)) for name in inputs):
+        raise ValueError("Personal game data detected in application sources")
+    for name, expected in inputs.items():
+        target = bundle / "application-source" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(PROJECT / name, target)
+        if digest(target) != expected:
+            raise ValueError("Source files changed during the build; use a new output directory after edits finish")
 
 
 def component_files(component: Path) -> tuple[dict, list[Path]]:
@@ -105,7 +117,7 @@ def build(output: Path, components: list[Path], qt_sources: Path):
         encoding="utf-8")
     # Strict resource suffixes avoid copying local ROMs, DLLs, JARs, configs or caches.
     resources = []
-    for folder, suffixes in (("data", {".json", ".md"}), ("lua", {".lua", ".md"}),
+    for folder, suffixes in (("data", {".json", ".md"}), ("app/ui/assets", {".svg"}),
                              ("tools/randomizer", {".java", ".md"})):
         for path in sorted((PROJECT / folder).rglob("*")):
             if path.is_file() and (path.suffix in suffixes or path.name == "COPYING"):
@@ -168,18 +180,7 @@ def build(output: Path, components: list[Path], qt_sources: Path):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(distribution.locate_file(item), target)
     # Ship editable application source and exact build recipe for LGPL relinking.
-    for folder, suffixes in (("app", {".py"}), ("data", {".json", ".md"}), ("lua", {".lua", ".md"}),
-                             ("packaging/windows", {".py", ".txt", ".vbs"}), ("tools", {".py", ".java", ".md", ".ps1"})):
-        for path in sorted((PROJECT / folder).rglob("*")):
-            if path.is_file() and (path.suffix in suffixes or path.name == "COPYING"):
-                target = bundle / "application-source" / path.relative_to(PROJECT)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(path, target)
-    (bundle / "application-source/docs").mkdir(exist_ok=True)
-    for document in sorted((PROJECT / "docs").iterdir()):
-        if document.is_file() and document.suffix in {".md", ".json"}:
-            shutil.copy2(document, bundle / "application-source/docs" / document.name)
-    shutil.copy2(PROJECT / "README.md", bundle / "application-source/README.md")
+    copy_application_sources(bundle, inputs)
     bundled_components = []
     for component in components:
         component = component.resolve()

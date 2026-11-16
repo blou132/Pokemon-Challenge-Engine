@@ -11,7 +11,7 @@ STATUS_LABELS = {
 }
 MODE_LABELS = {"normal": "Partie normale", "custom": "Challenge personnalisé", "random": "Challenge aléatoire"}
 INSTALLATION_LABELS = {"ready": "Prêt", "not_found": "Jeu non trouvé",
-                       "needs_choice": "Choix nécessaire", "lua_required": "Support Lua requis",
+                       "needs_choice": "Choix nécessaire",
                        "needs_attention": "À vérifier"}
 
 

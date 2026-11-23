@@ -18,7 +18,9 @@ modification of these libraries or reverse engineering to debug modifications.
 Editable application source and the build recipe are included in application-source
 to permit rebuilding the executable with modified compatible Qt/PySide libraries.
 Build in a local Python virtual environment on Windows using the documented
-PyInstaller recipe. No signing requirement or technical lock prevents replacement.
+PyInstaller recipe. PCE imposes no publisher-certificate lock on these libraries.
+Windows security policies, including Smart App Control, still apply to modified
+libraries and rebuilt applications; replacing a library does not exempt it.
 
 PyInstaller 6.22.3: GPL-2.0-or-later with bootloader exception, allowing packaged
 applications to be distributed under their own terms. License texts in licenses.
@@ -32,7 +34,7 @@ JDK legal notices and download provenance under third-party/randomizer.
 Otherwise installation and verification of external tools are explicit user actions.
 https://github.com/Ajarmar/universal-pokemon-randomizer-zx
 
-melonDS 1.1-pce.1: the optional component retains its upstream license, modified
+melonDS 1.1-pce.2: the optional component retains its upstream license, modified
 full source and build recipe in third-party/melonDS. Its dependency-sources.json
 identifies the exact runtime dependency packages. Distribute the following
 companion archive alongside the main portable ZIP; it is part of the delivery:

@@ -1,5 +1,9 @@
 # Distribution Windows
 
+La [préparation de signature Windows](windows-signing.md) décrit le mode strict,
+l'audit Authenticode et la recette sous Smart App Control. Aucun nouveau ZIP signé
+ni succès de cette recette n'est acquis au 23 novembre 2026.
+
 La distribution `onedir` lance `Pokemon-Challenge-Engine.exe` sans console et sans
 Python installé par l'utilisateur. Le dossier `_internal` doit rester près de
 l'EXE. L'icône géométrique est celle de l'application ; la version est issue de

@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -30,7 +31,12 @@ def fields(path):
     return result
 
 
-def package(source: Path, msys: Path, output: Path) -> dict:
+def package(source: Path, msys: Path, output: Path, *, signing_config: Path | None = None,
+            require_signing: bool = False) -> dict:
+    if require_signing and signing_config is None:
+        raise ValueError("A private signing configuration is required for this release")
+    from tools.windows_signing import load_config
+    signing = load_config(signing_config) if signing_config is not None else None
     source, msys, output = source.resolve(), msys.resolve(), output.resolve()
     if output.exists():
         raise ValueError("Le dossier de sortie doit être nouveau pour éviter d'écraser un composant.")
@@ -118,7 +124,7 @@ def package(source: Path, msys: Path, output: Path) -> dict:
             if relative.parts[0] == ".git" or relative.parts[0].startswith("build") or not path.is_file():
                 continue
             archive.add(path, arcname="melonDS-1.1-pce.2/" + relative.as_posix(), recursive=False)
-        for name in ("tools/prepare_melonds_source.py", "tools/build_melonds.ps1", "tools/package_melonds.py",
+        for name in ("tools/prepare_melonds_source.py", "tools/build_melonds.ps1", "tools/package_melonds.py", "tools/windows_signing.py",
                      "native/melonds/PCEBridge.h", "native/melonds/PCECommands.h", "native/melonds/PCEWindowCommands.h", "native/melonds/PCEInputPulse.h", "native/melonds/PCEDisplay.h", "data/memory_profiles.json", "data/tracking_profiles.json",
                      "docs/melonds-bridge.md", "docs/melonds-display.md"):
             archive.add(PROJECT / name, arcname="pce-build/" + name, recursive=False)
@@ -134,6 +140,20 @@ def package(source: Path, msys: Path, output: Path) -> dict:
         "dependency-sources.json lists the exact MSYS2 source packages and license identifiers.\n"
         "Distribute the corresponding dependency source archives alongside this component.\n"
         "No Nintendo ROM, BIOS, firmware or user save is included.\n", encoding="utf-8")
+    return finish_component(output, signing=signing)
+
+
+def finish_component(output: Path, *, signing: dict | None = None) -> dict:
+    """Seal only new staging, after the optional mandatory signing gate."""
+    for name in ("pce-bridge.json", "component-manifest.json", "signature-verification.json"):
+        if (output / name).exists():
+            raise FileExistsError("Component is already inventoried; use new staging")
+    if signing is not None:
+        from tools.windows_signing import apply_signing
+        report = apply_signing(output, signing)
+        with (output / "signature-verification.json").open("x", encoding="utf-8") as stream:
+            json.dump(report, stream, indent=2)
+            stream.write("\n")
     binaries = {path.relative_to(output).as_posix(): sha256(path) for path in sorted(output.rglob("*"))
                 if path.is_file()}
     # Per-run isolation copies this smaller set. Corresponding source archives
@@ -150,10 +170,14 @@ def package(source: Path, msys: Path, output: Path) -> dict:
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(PROJECT))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("msys", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--signing-config", type=Path, help="Private external provider configuration; never bundled")
+    parser.add_argument("--require-signing", action="store_true", help="Refuse an unsigned release")
     args = parser.parse_args()
-    result = package(args.source, args.msys, args.output)
+    result = package(args.source, args.msys, args.output,
+                     signing_config=args.signing_config, require_signing=args.require_signing)
     print(json.dumps({"name": result["name"], "version": result["version"], "files": len(result["files"])}))

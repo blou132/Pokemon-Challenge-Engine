@@ -83,7 +83,12 @@ def component_files(component: Path) -> tuple[dict, list[Path]]:
     return manifest, files
 
 
-def build(output: Path, components: list[Path], qt_sources: Path):
+def build(output: Path, components: list[Path], qt_sources: Path, *,
+          signing_config: Path | None = None, require_signing: bool = False):
+    if require_signing and signing_config is None:
+        raise ValueError("A private signing configuration is required for this release")
+    from tools.windows_signing import load_config
+    signing = load_config(signing_config) if signing_config is not None else None
     if sys.platform != "win32" or sys.prefix == sys.base_prefix:
         raise ValueError("Build on Windows using a project-local virtual environment")
     if importlib.metadata.version("pyinstaller") != "6.22.3":
@@ -193,24 +198,42 @@ def build(output: Path, components: list[Path], qt_sources: Path):
             shutil.copy2(source, target)
         shutil.copy2(component / "component-manifest.json", target_root / "component-manifest.json")
         bundled_components.append({key: manifest[key] for key in ("name", "version", "source_url", "license_file")})
+    metadata = {"name": NAME, "version": __version__, "python": sys.version,
+                "source_commit": source_commit, "source_dirty": source_dirty, "source_files": inputs,
+                "build_packages": {name: importlib.metadata.version(name) for name in packages},
+                "components": bundled_components}
+    result = finish_bundle(bundle, output, metadata, inputs, signing=signing)
+    print(json.dumps(result, indent=2))
+    return result
+
+
+def finish_bundle(bundle: Path, output: Path, metadata: dict, inputs: dict, *, signing: dict | None = None) -> dict:
+    """Sign new application copies before hashing; never resign inventoried components."""
+    archive = output / f"{NAME}-{metadata['version']}-windows-x64.zip"
+    if archive.exists() or (bundle / "distribution-manifest.json").exists() or (bundle / "signature-verification.json").exists():
+        raise FileExistsError("Distribution is already inventoried; use new staging")
     if any(forbidden_distribution_path(path.relative_to(bundle))
            for path in bundle.rglob("*") if path.is_file()):
         raise ValueError("Personal game data detected in bundle")
-    manifest = {"name": NAME, "version": __version__, "python": sys.version,
-                "source_commit": source_commit, "source_dirty": source_dirty, "source_files": inputs,
-                "build_packages": {name: importlib.metadata.version(name) for name in packages},
-                "components": bundled_components,
-                "files": {path.relative_to(bundle).as_posix(): digest(path) for path in sorted(bundle.rglob("*")) if path.is_file()}}
+    if source_snapshot() != inputs:
+        raise ValueError("Source files changed during the build; use a new output directory after edits finish")
+    if signing is not None:
+        from tools.windows_signing import apply_signing
+        report = apply_signing(bundle, signing, immutable_prefixes=("third-party", "application-source"))
+        with (bundle / "signature-verification.json").open("x", encoding="utf-8") as stream:
+            json.dump(report, stream, indent=2)
+            stream.write("\n")
+    manifest = dict(metadata, files={path.relative_to(bundle).as_posix(): digest(path)
+                                    for path in sorted(bundle.rglob("*")) if path.is_file()})
     if source_snapshot() != inputs:
         raise ValueError("Source files changed during the build; use a new output directory after edits finish")
     (bundle / "distribution-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    archive = output / f"{NAME}-{__version__}-windows-x64.zip"
     with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED, compresslevel=6) as handle:
         for path in sorted(bundle.rglob("*")):
             if path.is_file():
                 handle.write(path, path.relative_to(bundle.parent))
     (archive.with_suffix(".zip.sha256")).write_text(digest(archive) + "  " + archive.name + "\n", encoding="ascii")
-    print(json.dumps({"exe": str(bundle / (NAME + ".exe")), "zip": str(archive), "sha256": digest(archive)}, indent=2))
+    return {"exe": str(bundle / (NAME + ".exe")), "zip": str(archive), "sha256": digest(archive)}
 
 
 if __name__ == "__main__":
@@ -219,5 +242,8 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True, help="New output directory; existing output is never removed")
     parser.add_argument("--component", type=Path, action="append", default=[])
     parser.add_argument("--qt-sources", type=Path, required=True)
+    parser.add_argument("--signing-config", type=Path, help="Private external provider configuration; never bundled")
+    parser.add_argument("--require-signing", action="store_true", help="Refuse an unsigned release")
     args = parser.parse_args()
-    build(args.output, args.component, args.qt_sources)
+    build(args.output, args.component, args.qt_sources,
+          signing_config=args.signing_config, require_signing=args.require_signing)

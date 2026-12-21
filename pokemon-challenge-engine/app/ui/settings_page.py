@@ -38,6 +38,14 @@ class SettingsPage(QWidget):
         self.library_panel = RomLibraryPanel(self.games, library_service, self)
         self.library_panel.library_changed.connect(self.library_changed)
         library_box.addWidget(self.library_panel)
+        self.mgba_library_panel = None
+        if library_service is not None:
+            from app.services.multiconsole_library import MultiConsoleLibrary
+            from app.ui.mgba_library_panel import MgbaLibraryPanel
+            self.mgba_library_panel = MgbaLibraryPanel(MultiConsoleLibrary(library_service.root), self,
+                                                       game_names={game.id: game.name for game in self.games})
+            self.mgba_library_panel.library_changed.connect(self.library_changed)
+            library_box.addWidget(self.mgba_library_panel)
         library_box.addStretch()
         self.sections.addTab(library_tab, "Bibliothèque de jeux")
 
@@ -149,7 +157,13 @@ class SettingsPage(QWidget):
     def shutdown_library(self, timeout_ms=5000):
         if self.storage_runner.is_busy:
             return False
-        return self.library_panel.shutdown(timeout_ms)
+        if self.mgba_library_panel is not None and not self.mgba_library_panel.shutdown(timeout_ms):
+            return False
+        if not self.library_panel.shutdown(timeout_ms):
+            if self.mgba_library_panel is not None:
+                self.mgba_library_panel.resume()
+            return False
+        return True
 
     def closeEvent(self, event):
         if not self.shutdown_library():

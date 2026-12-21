@@ -31,6 +31,13 @@ def settings(qt_app, tmp_path, catalog):
     qt_app.processEvents()
 
 
+def test_settings_exposes_mgba_library_in_the_same_persistent_root(settings):
+    app, page, _ = settings
+    until(app, lambda: not page.mgba_library_panel.is_busy)
+    assert page.mgba_library_panel.library.root.parent == page.library_service.root
+    assert "GB, GBC et GBA" in page.mgba_library_panel.import_button.text()
+
+
 @pytest.mark.parametrize("size", [(1110, 680), (1660, 980)])
 def test_all_settings_sections_scroll_without_horizontal_clipping(settings, size):
     app, page, _ = settings

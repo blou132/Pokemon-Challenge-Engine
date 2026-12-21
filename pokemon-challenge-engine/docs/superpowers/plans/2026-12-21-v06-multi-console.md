@@ -9,10 +9,10 @@
 ## Étapes
 
 - [x] Synchroniser les commits V0.5 et créer la branche dédiée.
-- [ ] Recenser les versions officielles, leurs licences et la provenance des binaires ; traiter Eden NX2 comme projet expérimental distinct.
+- [ ] Recenser les versions officielles, leurs licences et la provenance des binaires ; traiter Eden NX2 comme projet expérimental distinct. Sept archives sont téléchargées et inventoriées, mais les licences des dépendances et la provenance de plusieurs empreintes restent à vérifier : [relevé](../../v06-emulators-sources-2026-12-21.md).
 - [x] Définir un registre des consoles et fournisseurs, avec état d'intégration ; tests sans exécution d'émulateur.
 - [x] Étendre le catalogue principal et les dérivés représentatifs avec identification des sorties futures et de l'indisponibilité effective. La version Verte japonaise est incluse en plus des 40 titres, ainsi que l'édition Switch 2 de Z-A.
-- [ ] Généraliser l'identification et l'import sécurisé des formats non chiffrés sans altérer la bibliothèque actuelle ; refuser les formats non identifiés.
+- [ ] Généraliser l'identification et l'import sécurisé des formats non chiffrés sans altérer la bibliothèque actuelle ; refuser les formats non identifiés. Un lecteur GBA en lecture seule fournit uniquement un candidat fondé sur l'en-tête ; il n'importe rien et n'authentifie pas la ROM.
 - [ ] Définir les interfaces des adaptateurs et la sélection automatique, avec isolation des fichiers et erreurs explicites.
 - [ ] Intégrer et vérifier chaque fournisseur, sa distribution, son affichage intégré, ses entrées et les sauvegardes ; ne pas assimiler un téléchargement à une intégration fonctionnelle.
 - [ ] Tester les cas de migration, compatibilité, interface et conservation ; construire l'EXE et vérifier le ZIP hors données privées.

@@ -1,0 +1,23 @@
+# V0.6 — Sources des émulateurs et état de l'audit
+
+Relevé du 21 décembre 2026. Les archives sont conservées dans `runtime/v06-upstream-20261221`, hors de Git et hors du paquet PCE. Elles ne sont ni installées ni intégrées à l'application. Aucun émulateur téléchargé n'a été exécuté.
+
+| Projet et archive Windows | Source du projet | Licence principale annoncée | SHA-256 calculé localement |
+| --- | --- | --- | --- |
+| mGBA 0.10.5 x64 portable | [Téléchargements mGBA](https://mgba.io/downloads.html) | MPL-2.0 | `b497a57c7d9093834dadc64f33a90f7c411439c21fdb8a0143255a45ea37563a` |
+| Project64 3.0.1 ZIP | [Versions publiques Project64](https://www.pj64-emu.com/public-releases) | GPL-2.0 ; dépendances à vérifier | `f8be471f105e844e32589d21f3c1ee466d5ff4d93b8b7aff69e1badf511faf7f` |
+| Dolphin 2609b x64 | [Versions Dolphin](https://dolphin-emu.org/download/) | GPL-2.0 ou ultérieure ; composants à vérifier | `926eb7594d885b4fba8fd9807058d90618efab4b3d75d1ef297022ba14925133` |
+| Azahar 2127.1.1 MSVC x64 | [Publication Azahar](https://github.com/azahar-emu/azahar/releases/tag/2127.1.1) | GPL-3.0 ou ultérieure ; composants à vérifier | `8112649fa70d582d3df3659991b369b50278c37782cd2881d52cc462fbad22d1` |
+| Cemu 2.6 x64 | [Publication Cemu](https://github.com/cemu-project/Cemu/releases/tag/v2.6) | MPL-2.0 ; dépendances à vérifier | `a6bcc2bc42a362d10213819948f3152fae7d47f70067f25939b51d3ddcfb0896` |
+| Eden 0.2.1 MSVC x64 | [Versions Eden](https://git.eden-emu.dev/eden-emu/eden/releases) | GPL-3.0 ; composants à vérifier | `ff498e5da9630216926ac3cbe9fb493b14930665c728a40a8f5b59507fdd7ebf` |
+| Eden NX2 du 29 octobre 2026 | [Publication du fork Takoroka](https://git.eden-emu.dev/Takoroka/eden-nx2/releases/) | GPL-3.0 ; composants à vérifier | `be64e20df9464b633d83e1dcb1a55bfb05682adc8121ac6fd50c6747eb2f9e58` |
+
+**Eden NX2 est un fork distinct et sa publication est une préversion expérimentale**, pas une version stable officielle du projet Eden principal. Le choix du fork et sa provenance restent à confirmer avant intégration.
+
+L'empreinte d'Azahar correspond au SHA-256 indiqué par la publication GitHub. Les autres empreintes ci-dessus identifient les fichiers téléchargés mais n'ont pas encore été comparées à une empreinte indépendante publiée par le fournisseur. Les exécutables principaux extraits uniquement pour inspection statique ont tous le statut Authenticode `NotSigned`.
+
+La licence principale ne suffit pas à autoriser une redistribution : inventorier les dépendances, notices, sources correspondantes et éventuels actifs avant tout paquet. L'archive mGBA comprend des notices ; les archives Project64, Cemu et Azahar inspectées ne contiennent pas de fichier dont le nom comporte `license`. Les sources et notices nécessaires doivent donc être préparées séparément. La licence d'Azahar a évolué en GPL-3.0 ou ultérieure avec la branche 2127.
+
+L'[avis de sécurité Azahar GHSA-h74v-5mw8-qg8r](https://github.com/azahar-emu/azahar/security/advisories/GHSA-h74v-5mw8-qg8r) affecte les versions jusqu'à 2126.1.2 et indique une correction en 2126.2. La version téléchargée est ultérieure ; aucune analyse de sécurité exhaustive n'a été effectuée.
+
+melonDS reste celui de PCE V0.5. Le 21 décembre, une lecture Windows indiquait Smart App Control à `0` ; aucun réglage n'a été changé. Les binaires non signés ne sont pas validés sous Smart App Control actif.

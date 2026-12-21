@@ -32,8 +32,9 @@ def prepare_gba_run(manager, run_id: str, library: MultiConsoleLibrary,
     if (snapshot.get("mode") != "normal" or snapshot.get("active_rules") or snapshot.get("monotype") is not None
             or "rom_transformation" in snapshot.get("settings", {})):
         raise ValueError("Seule une partie classique sans challenge est préparée pour cette console.")
-    if (run.status != "preparing" or run.save_path or run.started_at or run.last_played_at or run.sessions
-            or run.current_party or run.known_pokemon or run.captures or run.deaths or run.total_play_seconds):
+    if (run.status != "preparing" or run.save_path or run.started_at or run.last_played_at or run.finished_at
+            or run.current_zone is not None or run.badges is not None or run.sessions or run.current_party
+            or run.known_pokemon or run.captures or run.deaths or run.pending_deaths or run.total_play_seconds):
         raise ValueError("Seule une nouvelle partie sans sauvegarde peut être préparée.")
     master = library.verified_master(entry)
     root = local_path(manager._directory(run_id) / "play-mgba")

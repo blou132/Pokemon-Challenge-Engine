@@ -101,3 +101,18 @@ def test_unvalidated_challenge_is_not_silently_prepared(tmp_path):
     with pytest.raises(ValueError, match="classique"):
         prepare_gba_run(manager, run.run_id, library, entry)
     assert not (manager._directory(run.run_id) / "play-mgba").exists()
+
+
+def test_recorded_progress_cannot_be_treated_as_new_adventure(tmp_path):
+    source = tmp_path / "source.gba"
+    source.write_bytes(cartridge())
+    library = MultiConsoleLibrary(tmp_path / "library")
+    entry = library.import_gba(source).entry
+    manager = RunManager(tmp_path / "runs")
+    run = make_run(manager, entry)
+    run.badges = 1
+    manager.save(run)
+    with pytest.raises(ValueError, match="nouvelle partie"):
+        prepare_gba_run(manager, run.run_id, library, entry)
+    assert manager.load(run.run_id).badges == 1
+    assert not (manager._directory(run.run_id) / "play-mgba").exists()

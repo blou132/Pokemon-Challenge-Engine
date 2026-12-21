@@ -46,3 +46,30 @@ def test_import_updates_visible_library_without_touching_sources(tmp_path):
     assert panel.shutdown()
     panel.deleteLater()
     app.processEvents()
+
+
+def test_automatic_scan_is_wired_to_panel_and_stops_on_shutdown(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    from app.services.mgba_auto_import import AutomaticMgbaImporter
+
+    app = QApplication.instance() or QApplication([])
+    source = tmp_path / "sources"
+    source.mkdir()
+    (source / "red.gb").write_bytes(gb_fixture(b"POKEMON RED"))
+    library = MultiConsoleLibrary(tmp_path / "library")
+    panel = MgbaLibraryPanel(library)
+    wait_for_task(app, panel)
+    now = [0.0]
+    monkeypatch.setattr("app.services.mgba_auto_import.AutomaticMgbaImporter",
+                        lambda library, folders: AutomaticMgbaImporter(library, folders, clock=lambda: now[0],
+                                                                        guard=lambda _: nullcontext()))
+    panel.configure_automatic_sources([source])
+    wait_for_task(app, panel)
+    assert not library.list_entries()
+    now[0] = 61
+    panel._scan_automatically()
+    wait_for_task(app, panel)
+    assert library.list_entries()[0].game_id == "red"
+    assert panel.shutdown() and not panel._auto_timer.isActive()
+    panel.deleteLater()
+    app.processEvents()

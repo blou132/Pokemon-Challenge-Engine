@@ -2,20 +2,23 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import QThread, Signal, Slot
+from PySide6.QtCore import QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QFileDialog, QFrame, QLabel, QPushButton, QVBoxLayout
 
 
 class _Task(QThread):
-    def __init__(self, library, folder, parent):
+    def __init__(self, library, folder, parent, *, automatic=None):
         super().__init__(parent)
         self.library, self.folder = library, folder
+        self.automatic = automatic
         self.entries, self.results, self.error = (), (), ""
 
     def run(self):
         try:
-            if self.folder is not None:
+            if self.automatic is not None:
+                self.results = self.automatic.scan()
+            elif self.folder is not None:
                 self.results = self.library.import_mgba_directory(self.folder)
             self.entries = self.library.list_entries()
         except Exception as exc:
@@ -31,6 +34,10 @@ class MgbaLibraryPanel(QFrame):
         self.game_names = dict(game_names or {})
         self._task = None
         self._closing = False
+        self._automatic = None
+        self._auto_timer = QTimer(self)
+        self._auto_timer.setInterval(30_000)
+        self._auto_timer.timeout.connect(self._scan_automatically)
         self.setObjectName("card")
         box = QVBoxLayout(self)
         title = QLabel("Jeux Game Boy et Game Boy Advance")
@@ -63,10 +70,22 @@ class MgbaLibraryPanel(QFrame):
     def import_directory(self, folder):
         return self._start(Path(folder))
 
-    def _start(self, folder):
+    def configure_automatic_sources(self, folders):
+        if not folders:
+            return
+        from app.services.mgba_auto_import import AutomaticMgbaImporter
+        self._automatic = AutomaticMgbaImporter(self.library, folders)
+        self._auto_timer.start()
+        self._scan_automatically()
+
+    def _scan_automatically(self):
+        if self._automatic is not None:
+            self._start(None, automatic=self._automatic)
+
+    def _start(self, folder, *, automatic=None):
         if self.is_busy or self._closing:
             return False
-        task = _Task(self.library, folder, self)
+        task = _Task(self.library, folder, self, automatic=automatic)
         self._task = task
         self.import_button.setEnabled(False)
         task.finished.connect(self._finished)
@@ -86,7 +105,7 @@ class MgbaLibraryPanel(QFrame):
             names = [self.game_names.get(entry.game_id, entry.game_id) + " · " + entry.platform + " · révision " + str(entry.revision)
                      for entry in task.entries]
             self.entries_label.setText("\n".join(names) if names else "Aucun jeu GB, GBC ou GBA importé.")
-            if task.folder is not None:
+            if task.folder is not None or (task.automatic is not None and task.results):
                 added = sum(item.result is not None and item.result.imported for item in task.results)
                 existing = sum(item.result is not None and not item.result.imported for item in task.results)
                 errors = sum(item.error is not None for item in task.results)
@@ -98,15 +117,20 @@ class MgbaLibraryPanel(QFrame):
 
     def shutdown(self, timeout_ms=5000):
         self._closing = True
+        self._auto_timer.stop()
         self.import_button.setEnabled(False)
         if self._task is not None and not self._task.wait(max(0, timeout_ms)):
             self._closing = False
+            if self._automatic is not None:
+                self._auto_timer.start()
             self.status_label.setText("L'import se termine ; réessayez de fermer l'application ensuite.")
             return False
         return True
 
     def resume(self):
         self._closing = False
+        if self._automatic is not None:
+            self._auto_timer.start()
         self.import_button.setEnabled(not self.is_busy)
 
     def closeEvent(self, event: QCloseEvent):

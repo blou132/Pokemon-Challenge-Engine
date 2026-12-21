@@ -851,6 +851,8 @@ class MainWindow(QMainWindow):
         # Called by app.main after the window appears, on every startup.
         # Missing games are status information, never a compulsory wizard.
         self._discovery_started = True
+        if self.settings_page.mgba_library_panel is not None:
+            self.settings_page.mgba_library_panel.configure_automatic_sources(self.library_source_directories)
         self.refresh_installation()
 
     def refresh_installation(self, *, force=False) -> None:

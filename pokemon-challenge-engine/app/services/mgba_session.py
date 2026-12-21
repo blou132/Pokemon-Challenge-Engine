@@ -5,10 +5,9 @@ from ctypes import wintypes
 from dataclasses import dataclass
 import os
 from pathlib import Path
-import stat
 import subprocess
 
-from app.services.discovery_safety import local_path
+from app.services.adventure_lock import AdventureLock
 from app.services.emulator_window_manager import EmulatorWindowManager
 from app.services.external_process import child_environment, external_dll_search
 from app.services.mgba_runtime import _validate_paths, prepare_runtime
@@ -140,7 +139,7 @@ class MgbaSession:
         self.spawn = spawn or _spawn
         self.running_probe = running_probe or EmulatorWindowManager().running_executable
         self.process = self.launch = self.window = self.result = None
-        self._lock_handle = None
+        self._lock = AdventureLock(paths.root, filename=".mgba-session.lock")
         self.progress = progress
         self.progress_error = ""
         self._progress_started = False
@@ -170,44 +169,10 @@ class MgbaSession:
                 self.progress_error = str(exc)
 
     def _acquire_lock(self):
-        path = local_path(self.paths.root / ".mgba-session.lock")
-        handle = path.open("a+b")
-        try:
-            info = os.fstat(handle.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise ValueError("Verrou de session invalide.")
-            if info.st_size == 0:
-                handle.write(b"\0")
-                handle.flush()
-            handle.seek(0)
-            try:
-                if os.name == "nt":
-                    import msvcrt
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError as exc:
-                raise ValueError("Une autre session utilise déjà cette aventure.") from exc
-            self._lock_handle = handle
-        except BaseException:
-            handle.close()
-            raise
+        self._lock.acquire()
 
     def _release_lock(self):
-        handle, self._lock_handle = self._lock_handle, None
-        if handle is None:
-            return
-        try:
-            handle.seek(0)
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        finally:
-            handle.close()
+        self._lock.release()
 
     def find_window(self):
         if not self.running:

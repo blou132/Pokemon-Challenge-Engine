@@ -2,10 +2,10 @@
 
 from contextlib import contextmanager
 
+from app.services.adventure_lock import AdventureLock
 from app.services.discovery_safety import local_path
 from app.services.emulator_window_manager import EmulatorWindowManager
 from app.services.mgba_runtime import _validate_paths
-from app.services.mgba_session import MgbaSession
 from app.services.save_manager_service import SaveManagerService
 
 
@@ -17,15 +17,11 @@ class MgbaSaveActions:
     @contextmanager
     def _exclusive(self):
         _validate_paths(self.paths, self.entry)
-        guard = MgbaSession(self.paths, None, self.entry, windows=object(), running_probe=self.running_probe)
-        guard._acquire_lock()
-        try:
+        with AdventureLock(self.paths.root, filename=".mgba-session.lock"):
             executable = local_path(self.paths.root / "emulator" / "mGBA.exe")
             if self.running_probe(executable) is not False:
                 raise ValueError("Impossible de vérifier que la session mGBA est fermée.")
             yield
-        finally:
-            guard._release_lock()
 
     def backup(self):
         with self._exclusive():

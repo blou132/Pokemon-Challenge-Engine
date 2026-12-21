@@ -10,6 +10,7 @@ from pathlib import Path
 from app.services.discovery_safety import file_signature, local_path
 
 _GAMES = {"AXV": "ruby", "AXP": "sapphire", "BPE": "emerald", "BPR": "firered", "BPG": "leafgreen"}
+GBA_GAME_IDS = frozenset(_GAMES.values())
 _REGIONS = {"F": "FR", "E": "EN", "D": "DE", "I": "IT", "S": "ES", "J": "JP"}
 
 

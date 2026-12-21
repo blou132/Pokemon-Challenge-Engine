@@ -17,8 +17,11 @@ import tempfile
 from typing import Iterator
 
 from app.core.game_detector import GAME_CODE_PREFIXES
+from app.services.gb_identification import GB_TITLES, GBC_TITLES
+from app.services.gba_identification import GBA_GAME_IDS
 
-GAME_IDS = frozenset(GAME_CODE_PREFIXES.values())
+GAME_IDS = (frozenset(GAME_CODE_PREFIXES.values()) | frozenset(GB_TITLES.values()) |
+            frozenset(game for game, _ in GBC_TITLES.values()) | GBA_GAME_IDS)
 BACKUP_REASONS = frozenset({"manual", "launch", "close", "periodic", "pre_restore"})
 SAVE_STATE_POLICIES = {
     "allowed": "Autorisé", "forbidden": "Interdit", "outside_battle": "Autorisé hors combat",
@@ -104,7 +107,7 @@ class SaveManagerService:
         _game(game_id)
         path = _path(save_path)
         if path.suffix.lower() not in {".dsv", ".sav"}:
-            raise SaveManagerError("Choisissez une sauvegarde normale DeSmuME .dsv ou melonDS .sav.")
+            raise SaveManagerError("Choisissez une sauvegarde normale .sav ou .dsv.")
         return SaveManagerService._info(path, game_id)
 
     @staticmethod
@@ -122,9 +125,9 @@ class SaveManagerService:
 
     @staticmethod
     def inspect_slots(directory: str | Path, stem: str, game_id: str, *, emulator_kind="desmume") -> tuple[SaveFileInfo, ...]:
-        """Convention officielle StateSlots / nom.ds0…nom.ds9, sans lire le contenu."""
+        """Inventaire des dix emplacements natifs, sans lire leur contenu."""
         _game(game_id)
-        if emulator_kind not in {"desmume", "melonds"}:
+        if emulator_kind not in {"desmume", "melonds", "mgba"}:
             raise SaveManagerError("Format de save states inconnu.")
         folder = _path(directory)
         if not isinstance(stem, str) or not stem.strip() or stem in {".", ".."} or \
@@ -132,7 +135,7 @@ class SaveManagerService:
             raise SaveManagerError("Le nom des slots doit être un simple nom de fichier, sans extension .dsN.")
         if not folder.is_dir():
             raise SaveManagerError("Le dossier des slots est introuvable.")
-        extension = "ml" if emulator_kind == "melonds" else "ds"
+        extension = {"melonds": "ml", "desmume": "ds", "mgba": "ss"}[emulator_kind]
         return tuple(SaveManagerService._info(_path(folder / f"{stem}.{extension}{slot}"), game_id, slot)
                      for slot in range(10))
 

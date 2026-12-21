@@ -297,3 +297,25 @@ def test_restore_aborts_if_target_changes_after_safety_backup(saves):
         with pytest.raises(SaveManagerError, match="changé"):
             service.restore(record.filename, source, "white", confirmed=True)
     assert source.read_bytes() == b"changed by another writer"
+def test_mgba_saves_and_state_slots_use_existing_verified_backup_service(tmp_path):
+    from app.services.save_manager_service import SaveManagerService
+    save = tmp_path / "saves" / "emerald.sav"
+    save.parent.mkdir()
+    save.write_bytes(b"synthetic save")
+    states = tmp_path / "states"
+    states.mkdir()
+    (states / "emerald.ss1").write_bytes(b"synthetic state")
+    service = SaveManagerService(tmp_path / "backups")
+    record = service.backup(save, "emerald")
+    assert record.sha256
+    assert service.list_backups_for_save(save, "emerald") == (record,)
+    slots = service.inspect_slots(states, "emerald", "emerald", emulator_kind="mgba")
+    assert len(slots) == 10 and slots[1].exists and slots[1].path.name == "emerald.ss1"
+    save.write_bytes(b"new progress")
+    with pytest.raises(ValueError):
+        service.restore(record.filename, save, "emerald", confirmed=True, emulator_running=True)
+    assert save.read_bytes() == b"new progress"
+    safety = service.restore(record.filename, save, "emerald", confirmed=True, emulator_running=False)
+    assert save.read_bytes() == b"synthetic save"
+    assert safety.reason == "pre_restore"
+

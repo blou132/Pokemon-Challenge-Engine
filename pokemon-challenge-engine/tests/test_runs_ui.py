@@ -214,6 +214,97 @@ def test_new_classic_has_no_rules_or_existing_save(qt_app, catalog):
     close(page, qt_app)
 
 
+def test_new_mgba_game_is_fixed_and_classic_only(qt_app, catalog):
+    page = NewRunPage(catalog)
+    page.configure("emerald", [], {})
+    page.name_edit.setText("Émeraude classique")
+    values = page.selection()
+    assert values["game_id"] == "emerald" and values["source"] == "classic"
+    assert values["profile_id"] is None and values["save_path"] is None
+    assert values["launch_profile"]["emulator_kind"] == "mgba"
+    assert page.configuration_combo.count() == 1
+    close(page, qt_app)
+
+
+def test_mgba_library_enables_creation_and_owned_run_reprise(qt_app, catalog, manager):
+    run = manager.create("Émeraude", "emerald", generation=3, launch_profile={"emulator_kind": "mgba"})
+    page = RunsPage(catalog, manager)
+    page.set_mgba_availability({"emerald"}, installed=True)
+    assert page.open_game("emerald")
+    assert page.new_button.isEnabled() and page.cards[0].resume_button.isEnabled()
+    assert page.cards[0].run_id == run.run_id
+    page.set_mgba_availability(set(), installed=True)
+    assert not page.new_button.isEnabled() and page.cards[0].resume_button.isEnabled()
+    close(page, qt_app)
+
+
+def test_main_window_creates_and_opens_mgba_adventure(qt_app, catalog, tmp_path, monkeypatch):
+    from hashlib import sha256
+    from pathlib import Path
+    from app.services import mgba_runtime, mgba_session
+    from app.services.rom_library_service import RomLibraryService
+    from app.ui import mgba_workspace
+    from app.ui.main_window import MainWindow
+    from PySide6.QtWidgets import QLabel
+    from test_multiconsole_library import cartridge
+    from time import monotonic, sleep
+
+    def wait_for(predicate):
+        deadline = monotonic() + 15
+        while not predicate() and monotonic() < deadline:
+            qt_app.processEvents()
+            sleep(0.01)
+        assert predicate()
+
+    component = tmp_path / "mGBA.exe"
+    component.write_bytes(b"synthetic executable")
+    monkeypatch.setattr(mgba_runtime, "VERIFIED_EXECUTABLE_SHA256", sha256(component.read_bytes()).hexdigest())
+    monkeypatch.setattr(mgba_runtime, "find_installation", lambda _: component)
+
+    class FakeSession:
+        def __init__(self, *args, **kwargs):
+            self.process, self.running = None, False
+
+        def start(self):
+            self.process, self.running = object(), True
+
+        def find_window(self):
+            return mgba_session.MgbaWindow(10, 20, 30) if self.running else None
+
+        def request_close(self):
+            self.running = False
+            return True
+
+        def finish(self):
+            return mgba_session.MgbaSessionResult(0, None)
+
+    monkeypatch.setattr(mgba_session, "MgbaSession", FakeSession)
+    monkeypatch.setattr(mgba_workspace, "_foreign_display", lambda _, parent: QLabel("synthetic", parent))
+    ds = RomLibraryService(tmp_path / "library")
+    window = MainWindow(catalog, tmp_path / "data", library_service=ds)
+    try:
+        source = tmp_path / "game.gba"
+        source.write_bytes(cartridge())
+        window.mgba_library.import_gba(source)
+        window.navigate(6)
+        assert window.runs_page.open_game("emerald") and window.runs_page.new_button.isEnabled()
+        window.new_run(game_id="emerald")
+        window.new_run_page.name_edit.setText("Émeraude")
+        window._create_run(window.new_run_page.selection())
+        wait_for(lambda: not window.create_prepare.is_busy)
+        run = next(run for run in window.runs.list_runs() if run.game_id == "emerald")
+        assert Path(run.launch_profile["rom_path"]).read_bytes() == source.read_bytes()
+        window.resume_run(run.run_id)
+        wait_for(lambda: window.mgba_workspace is not None and window.mgba_workspace._display is not None)
+        assert window.pages.currentWidget() is window.mgba_workspace
+        window.mgba_workspace.request_back()
+        wait_for(lambda: window.mgba_workspace is None)
+    finally:
+        window.close()
+        window.deleteLater()
+        qt_app.processEvents()
+
+
 def test_new_from_profile_copies_launch_configuration(qt_app, catalog):
     challenge = ChallengeEngine(catalog).generate("white", "normal", {}, 0, 42)
     profile = Profile("source", "Ma configuration", challenge)

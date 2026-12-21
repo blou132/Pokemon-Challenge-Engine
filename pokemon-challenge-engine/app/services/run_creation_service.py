@@ -5,6 +5,7 @@ from app.core.challenge_engine import ChallengeEngine
 from app.services.discovery_safety import local_path
 from app.services.rom_transformation_service import transformation_options
 from app.services.save_conversion_service import GEN5_SAVE_BYTES, gen5_battery_bytes
+from app.services.mgba_support import known_mgba_game
 
 
 class RunCreationService:
@@ -14,7 +15,7 @@ class RunCreationService:
 
     def create(self, values):
         game = self.catalog.games.get(values.get("game_id"))
-        if game is not None and game.platform in {"Game Boy", "Game Boy Color", "Game Boy Advance"}:
+        if known_mgba_game(game):
             return self._create_mgba(game, values)
         if game is None or not game.supports_melonds:
             raise ValueError("Ce jeu n'est pas disponible avec melonDS.")

@@ -46,7 +46,7 @@ class AdventureSavesPage(QWidget):
         backup_box.addWidget(self.backup_table)
         layout.addWidget(backups)
 
-        states, states_box = card("Save states melonDS")
+        states, states_box = card("États de sauvegarde")
         self.states_summary = label("", "muted")
         states_box.addWidget(self.states_summary)
         self.states_table = self._table(("Slot", "Présence", "Date", "Taille"))
@@ -85,7 +85,7 @@ class AdventureSavesPage(QWidget):
         self.game_label.setText("Consultez les fichiers associés à cette aventure.")
         self.save_label.setText("Aucune sauvegarde normale associée à cette aventure.")
         self.backup_summary.setText("Aucun backup associé à cette aventure.")
-        self.states_summary.setText("Aucun dossier de save states melonDS associé à cette aventure.")
+        self.states_summary.setText("Aucun dossier d'états de sauvegarde associé à cette aventure.")
         self.backup_table.setRowCount(0)
         self.states_table.setRowCount(0)
         self.back_button.setEnabled(False)
@@ -139,15 +139,16 @@ class AdventureSavesPage(QWidget):
             return None
 
     def _inspect_states(self, run, options):
-        if options.get("emulator_kind") != "melonds" or not options.get("save_state_directory") or not options.get("save_state_stem"):
+        kind = options.get("emulator_kind")
+        if kind not in {"melonds", "mgba"} or not options.get("save_state_directory") or not options.get("save_state_stem"):
             return
         try:
             directory = self._path(options["save_state_directory"])
-            owned = local_path(self.manager.root / run.run_id / "play-melonds")
+            owned = local_path(self.manager.root / run.run_id / ("play-" + kind))
             if not directory.is_relative_to(owned):
                 raise ValueError("Le dossier des save states n'appartient pas à cette aventure.")
             slots = SaveManagerService.inspect_slots(directory, options["save_state_stem"], run.game_id,
-                                                    emulator_kind="melonds")
+                                                    emulator_kind=kind)
             self.states_table.setRowCount(len(slots))
             for row, slot in enumerate(slots):
                 values = (str(slot.slot), "Présent" if slot.exists else "Absent", _date(slot.modified_at), _size(slot.size))

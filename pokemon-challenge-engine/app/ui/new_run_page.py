@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QComboBox, QFormLayout, QHBoxLayout, QLineEdit, QP
 
 from app.core.challenge_engine import ChallengeEngine
 from app.services.rom_transformation_service import transformation_options
+from app.services.mgba_support import known_mgba_game
 from app.ui.challenge_page import challenge_summary
 from app.ui.widgets.common import card, label, page_layout
 
@@ -64,13 +65,15 @@ class NewRunPage(QWidget):
 
     def configure(self, game_id, profiles, launch_profiles, profile=None):
         game = self.catalog.games.get(game_id)
-        if game is None or not game.supports_melonds:
-            raise ValueError("Ce jeu n'est pas disponible avec melonDS.")
+        if game is None or not (game.supports_melonds or known_mgba_game(game)):
+            raise ValueError("Ce jeu n'est pas disponible pour une nouvelle partie.")
+        if known_mgba_game(game) and profile is not None:
+            raise ValueError("Seule une partie classique est disponible pour ce jeu.")
         if profile is not None and profile.challenge.game_id != game_id:
             raise ValueError("Le modèle ne correspond pas au jeu choisi.")
         self._game_id = game_id
         self._profiles = {item.id: item for item in profiles
-                          if item.challenge.game_id == game_id and game.status == "supported"}
+                          if item.challenge.game_id == game_id and game.status == "supported" and not known_mgba_game(game)}
         if profile is not None and profile.id not in self._profiles:
             raise ValueError("Ce jeu ne prend pas en charge ce challenge.")
         self._launch_profiles = deepcopy(launch_profiles)
@@ -103,7 +106,8 @@ class NewRunPage(QWidget):
                                  "Modifier le modèle ensuite ne change pas la partie créée.")
         else:
             self.summary.setText("Partie classique · nouvelle sauvegarde")
-            self.details.setText(game.compatibility_summary if game.status == "classic_only" else
+            self.details.setText("mGBA · partie classique, sans suivi automatique de challenge." if known_mgba_game(game) else
+                                 game.compatibility_summary if game.status == "classic_only" else
                                  "Suivi disponible selon les événements observés. Pour ajouter des règles, créez d'abord un modèle dans Challenges.")
 
     def selection(self):
@@ -124,6 +128,9 @@ class NewRunPage(QWidget):
                 if transformation_options(profile.challenge.to_dict()) is None:
                     raise ValueError("Configurez les options de transformation dans Challenges.")
         options = deepcopy(self._launch_profiles.get(self._game_id, {}))
+        if known_mgba_game(self.catalog.games[self._game_id]):
+            return {"game_id": self._game_id, "name": name, "source": "classic", "profile_id": None,
+                    "save_mode": "new", "save_path": None, "launch_profile": {"emulator_kind": "mgba"}}
         if options.get("emulator_kind") != "melonds":
             options["emulator_path"] = ""
         options.update(emulator_kind="melonds", save_path="", ini_path="", apply_settings=False)

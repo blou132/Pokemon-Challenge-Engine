@@ -128,6 +128,11 @@ class MainWindow(QMainWindow):
         self.profile_page = ProfilePage(catalog, self.profiles)
         self.settings_page = SettingsPage(self.config_service, self.config, catalog.games.values(),
                                           library_service=library_service)
+        self.mgba_library = (self.settings_page.mgba_library_panel.library
+                             if self.settings_page.mgba_library_panel is not None else None)
+        self.mgba_workspace = None
+        if self.settings_page.mgba_library_panel is not None:
+            self.settings_page.mgba_library_panel.library_changed.connect(self._refresh_mgba_availability)
         self.new_run_page = NewRunPage(catalog)
         self.new_run_page.back_requested.connect(self._back_from_creation)
         self.new_run_page.create_requested.connect(self._create_run)
@@ -171,6 +176,9 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, lambda: self._restore_run_selection(restored_id))
 
     def navigate(self, index: int) -> None:
+        if self.mgba_workspace is not None and self.pages.currentWidget() is self.mgba_workspace and self.mgba_workspace.busy:
+            self.mgba_workspace.request_back()
+            return
         mode = self.game_mode_window
         if index == 6 and mode is not None and self.pages.currentWidget() is mode and mode.service.state.running:
             mode.request_back()
@@ -187,6 +195,7 @@ class MainWindow(QMainWindow):
                 self.runs_page.action_requested.connect(self._run_action)
                 self.pages.addWidget(self.runs_page)
             self.runs_page.refresh()
+            self._refresh_mgba_availability()
             active = self.run_controller.active_run
             try:
                 active_id = active.run_id if active else self.runs.active_id
@@ -362,8 +371,12 @@ class MainWindow(QMainWindow):
         from copy import deepcopy
         from app.services.run_creation_service import RunCreationService
         from app.services.run_launch_service import RunLaunchService
+        from app.services.mgba_support import known_mgba_game
+        from app.services.mgba_runtime import find_installation as find_mgba
+        component = find_mgba(self.base_dir) if known_mgba_game(self.catalog.games.get(values.get("game_id"))) else None
         service = RunCreationService(self.catalog, self.runs, self.profiles,
-            RunLaunchService(self.base_dir, self.config, setup=self.setup_service()))
+            RunLaunchService(self.base_dir, self.config, setup=self.setup_service()),
+            multiconsole_library=self.mgba_library, mgba_component=component)
         selected = deepcopy(values)
         self.new_run_page.set_busy(True)
         self.settings_page.import_save_button.setEnabled(False)
@@ -415,9 +428,87 @@ class MainWindow(QMainWindow):
         self.settings_page.warning_label.show()
         self.statusBar().showMessage("Création impossible : " + message)
 
+    def _refresh_mgba_availability(self):
+        if self.runs_page is None:
+            return
+        if self.mgba_library is None:
+            self.runs_page.set_mgba_availability(set(), installed=False)
+            return
+        try:
+            entries = self.mgba_library.list_entries()
+            has_runs = any((run.launch_profile or {}).get("emulator_kind") == "mgba" for run in self.runs_page.runs)
+            if not entries and not has_runs:
+                self.runs_page.set_mgba_availability(set(), installed=False)
+                return
+            from app.services.mgba_runtime import find_installation
+            installed = find_installation(self.base_dir) is not None
+            counts = {}
+            for entry in entries:
+                counts[entry.game_id] = counts.get(entry.game_id, 0) + 1
+            self.runs_page.set_mgba_availability({key for key, count in counts.items() if count == 1}, installed=installed)
+        except (OSError, ValueError) as exc:
+            self.runs_page.set_mgba_availability(set(), installed=False)
+            self.statusBar().showMessage("Bibliothèque mGBA à vérifier : " + str(exc))
+
+    def _resume_mgba(self, run):
+        from app.services.discovery_safety import local_path
+        from app.services.mgba_runtime import find_installation
+        from app.services.mgba_session import MgbaSession
+        from app.services.mgba_support import known_mgba_game
+        from app.services.multiconsole_library import MultiConsoleEntry
+        from app.services.multiconsole_run_preparation import GbaRunPaths
+        from app.ui.mgba_workspace import MgbaWorkspace
+        try:
+            game = self.catalog.games.get(run.game_id)
+            if not known_mgba_game(game) or run.generation != game.generation or run.status not in {"preparing", "active"}:
+                raise ValueError("Cette aventure mGBA ne peut pas être reprise.")
+            component = find_installation(self.base_dir)
+            if component is None:
+                raise ValueError("Le composant mGBA vérifié est indisponible.")
+            root = local_path(self.runs._directory(run.run_id) / "play-mgba")
+            suffix = {"Game Boy": ".gb", "Game Boy Color": ".gbc", "Game Boy Advance": ".gba"}[game.platform]
+            paths = GbaRunPaths(root, local_path(root / "game" / (game.id + suffix)),
+                                local_path(root / "saves"), local_path(root / "states"), local_path(root / "backups"))
+            profile = run.launch_profile or {}
+            expected = {"rom_path": paths.rom, "emulator_path": root / "emulator/mGBA.exe",
+                        "save_path": paths.saves / (game.id + ".sav"),
+                        "save_state_directory": paths.states, "backup_directory": paths.backups}
+            if any(local_path(profile.get(key, "")) != local_path(value) for key, value in expected.items()) \
+                    or profile.get("save_state_stem") != game.id or profile.get("_mgba_sha256") != run.rom_fingerprint:
+                raise ValueError("Les références de cette aventure sont incohérentes.")
+            if run.save_path and local_path(run.save_path) != expected["save_path"]:
+                raise ValueError("La sauvegarde enregistrée ne correspond pas à cette aventure.")
+            entry = MultiConsoleEntry(game.id, game.platform, run.game_code, run.region, run.revision,
+                                      run.rom_fingerprint, paths.rom.stat().st_size)
+            from app.services.mgba_progress import MgbaProgress
+            session = MgbaSession(paths, component, entry, progress=MgbaProgress(self.runs, run.run_id))
+            if self.mgba_workspace is not None:
+                self.pages.removeWidget(self.mgba_workspace)
+                self.mgba_workspace.deleteLater()
+            workspace = MgbaWorkspace(session, run.name, game.name, self)
+            workspace.back_requested.connect(self._mgba_returned)
+            self.mgba_workspace = workspace
+            self.pages.addWidget(workspace)
+            self.pages.setCurrentWidget(workspace)
+            self.runs_button.setChecked(True)
+            if not workspace.start():
+                raise ValueError("Impossible de démarrer la session mGBA.")
+        except (OSError, ValueError) as exc:
+            self.statusBar().showMessage("Reprise impossible : " + str(exc), 10000)
+
+    def _mgba_returned(self):
+        workspace, self.mgba_workspace = self.mgba_workspace, None
+        if workspace is not None:
+            self.pages.removeWidget(workspace)
+            workspace.deleteLater()
+        self.navigate(6)
+        if self._close_after_session:
+            QTimer.singleShot(0, self.close)
+
     def _session_busy(self):
         mode = self.game_mode_window
-        return ((mode is not None and (mode.service.state.running or mode.launch_busy))
+        return ((self.mgba_workspace is not None and self.mgba_workspace.busy)
+                or (mode is not None and (mode.service.state.running or mode.launch_busy))
                 or self.bridge_controller.state.status != "stopped" or self._switch_target is not None)
 
     def _request_run(self, run_id):
@@ -442,6 +533,12 @@ class MainWindow(QMainWindow):
             run = self.runs.load(run_id)
         except (OSError, ValueError) as exc:
             self.statusBar().showMessage("Reprise impossible : " + str(exc))
+            return
+        if (run.launch_profile or {}).get("emulator_kind") == "mgba":
+            if self._session_busy():
+                self.statusBar().showMessage("Terminez la session actuelle avant de reprendre cette partie.")
+                return
+            self._resume_mgba(run)
             return
         self._request_run(run_id)
         self._open_after_activation = True
@@ -873,8 +970,15 @@ class MainWindow(QMainWindow):
 
 
     def closeEvent(self, event) -> None:
-        if self.settings_page.library_panel.is_busy:
+        if (self.settings_page.library_panel.is_busy or
+                (self.settings_page.mgba_library_panel is not None and self.settings_page.mgba_library_panel.is_busy)):
             self.statusBar().showMessage("Attendez la fin de l'opération de bibliothèque avant de fermer PCE.")
+            event.ignore()
+            return
+        if self.mgba_workspace is not None and self.mgba_workspace.busy:
+            self._close_after_session = True
+            self.mgba_workspace.request_back()
+            self.statusBar().showMessage("Fermeture de mGBA et sauvegarde en cours…")
             event.ignore()
             return
         if (self.create_prepare.is_busy or self.discovery_runner.is_busy or self.run_prepare.is_busy or self.run_files.is_busy or self._switch_target is not None or self.run_controller.activation_pending

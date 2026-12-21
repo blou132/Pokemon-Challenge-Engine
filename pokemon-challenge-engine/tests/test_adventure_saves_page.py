@@ -123,6 +123,21 @@ def test_melonds_slots_use_only_configured_owned_directory_and_stem(page):
     assert widget.states_table.editTriggers() == QTableWidget.EditTrigger.NoEditTriggers
 
 
+def test_mgba_slots_use_owned_directory(page):
+    widget, manager = page
+    run = manager.create("Partie GBA", "emerald", generation=3)
+    root = manager.root / run.run_id / "play-mgba"
+    states = root / "states"
+    states.mkdir(parents=True)
+    (states / "emerald.ss2").write_bytes(b"synthetic state")
+    run.launch_profile = {"emulator_kind": "mgba", "save_state_directory": str(states),
+                          "save_state_stem": "emerald"}
+    manager.save(run)
+    assert widget.bind_run(run.run_id)
+    assert widget.states_table.rowCount() == 10
+    assert widget.states_table.item(2, 1).text() == "Présent"
+
+
 @pytest.mark.parametrize("change", ["other_adventure", "relative", "legacy", "missing_stem"])
 def test_unowned_or_incomplete_state_context_never_shows_slots(page, change):
     widget, manager = page

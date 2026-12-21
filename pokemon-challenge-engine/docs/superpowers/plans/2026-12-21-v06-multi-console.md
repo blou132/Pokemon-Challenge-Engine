@@ -22,3 +22,9 @@
 Le 21 décembre 2026 la valeur Windows de Smart App Control était `0` et l'utilisateur a confirmé que la protection était désactivée ; aucun réglage n'a été changé. Ne pas traiter la signature des binaires ou leur acceptation par Smart App Control comme acquises. Les jeux Pokémon Vents et Pokémon Vagues sont annoncés pour 2027 sur Switch 2 et ne sont pas disponibles.
 
 Les conteneurs ou données protégés ne doivent pas être reconnus par des déductions hasardeuses : ne jamais inclure ni extraire de clés ou de firmware. Les formats non pris en charge doivent produire un diagnostic explicite.
+
+## Vérification intermédiaire du 21 décembre 2026
+
+Le lancement général de 2 711 tests a été interrompu pendant la restauration du thème Qt après plus de 90 secondes ; il ne constitue donc pas une suite complète réussie. Avant cette interruption, les 2 198 tests précédant `test_runs_ui.py` ont produit 2 191 réussites, six tests ignorés et un échec. Ce dernier comptait aussi les nouveaux dérivés DS : son périmètre a été corrigé et le test relancé avec succès. Les 50 tests de `test_runs_ui.py` et les 463 tests suivants ont ensuite réussi dans des processus séparés. Les tests de découverte ajoutés depuis la collecte initiale ont aussi été exécutés séparément ; les essais de liens symboliques sont ignorés faute de pouvoir les créer sur cette machine. Une exécution générale unique reste à vérifier.
+
+La découverte multi-console est une API interne de lecture seule ; elle n'est pas encore connectée à l'import ni aux aventures. Aucun nouvel émulateur n'est intégré ou vérifié en fonctionnement, et aucun EXE ou ZIP V0.6 n'a été livré. Les archives et les exécutables inspectés restent en préparation, hors distribution.

@@ -18,6 +18,8 @@ L'empreinte d'Azahar correspond au SHA-256 indiqué par la publication GitHub. L
 
 La licence principale ne suffit pas à autoriser une redistribution : inventorier les dépendances, notices, sources correspondantes et éventuels actifs avant tout paquet. L'archive mGBA comprend des notices ; les archives Project64, Cemu et Azahar inspectées ne contiennent pas de fichier dont le nom comporte `license`. Les sources et notices nécessaires doivent donc être préparées séparément. La licence d'Azahar a évolué en GPL-3.0 ou ultérieure avec la branche 2127.
 
+L'inventaire statique des ZIP confirme notamment huit DLL dans Project64, dont les modules Jabo, et 41 DLL dans Azahar, dont Qt et des bibliothèques multimédias. Leur présence ne prouve pas leurs conditions de redistribution : versions, licences et sources correspondantes restent à vérifier. Les ZIP Eden et Eden NX2 comprennent des notices de licences, dont la complétude n'a pas encore été établie.
+
 L'[avis de sécurité Azahar GHSA-h74v-5mw8-qg8r](https://github.com/azahar-emu/azahar/security/advisories/GHSA-h74v-5mw8-qg8r) affecte les versions jusqu'à 2126.1.2 et indique une correction en 2126.2. La version téléchargée est ultérieure ; aucune analyse de sécurité exhaustive n'a été effectuée.
 
 melonDS reste celui de PCE V0.5. Le 21 décembre, une lecture Windows indiquait Smart App Control à `0` ; aucun réglage n'a été changé. Les binaires non signés ne sont pas validés sous Smart App Control actif.

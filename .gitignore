@@ -82,6 +82,10 @@ credentials.json
 credentials.*.json
 *.pem
 *.key
+*.[kK][eE][yY][sS]
+*.[kK][eE][yY][sS].*
+[kK][eE][yY][sS].[dD][aA][tT]
+*.[bB][iI][nN]
 *.p12
 *.pfx
 .netrc

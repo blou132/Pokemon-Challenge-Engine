@@ -8,11 +8,14 @@ from app.services.save_conversion_service import GEN5_SAVE_BYTES, gen5_battery_b
 
 
 class RunCreationService:
-    def __init__(self, catalog, manager, profiles, launch):
+    def __init__(self, catalog, manager, profiles, launch, *, multiconsole_library=None, mgba_component=None):
         self.catalog, self.manager, self.profiles, self.launch = catalog, manager, profiles, launch
+        self.multiconsole_library, self.mgba_component = multiconsole_library, mgba_component
 
     def create(self, values):
         game = self.catalog.games.get(values.get("game_id"))
+        if game is not None and game.platform in {"Game Boy", "Game Boy Color", "Game Boy Advance"}:
+            return self._create_mgba(game, values)
         if game is None or not game.supports_melonds:
             raise ValueError("Ce jeu n'est pas disponible avec melonDS.")
         source = values.get("source")
@@ -60,4 +63,37 @@ class RunCreationService:
             return {"run_id": run.run_id, "error": ""}
         except (OSError, ValueError) as exc:
             # Preserve the recorded adventure and any recoverable owned data.
+            return {"run_id": run.run_id, "error": str(exc)}
+
+    def _create_mgba(self, game, values):
+        from app.services.mgba_runtime import _verify_executable, prepare_runtime
+        from app.services.multiconsole_run_preparation import prepare_mgba_run
+        if self.multiconsole_library is None or self.mgba_component is None:
+            raise ValueError("La bibliothèque ou le composant mGBA est indisponible.")
+        if (game.release_state != "released" or values.get("source") != "classic" or values.get("profile_id")
+                or values.get("save_mode", "new") != "new" or values.get("save_path")):
+            raise ValueError("Seule une nouvelle partie classique est disponible pour ce jeu.")
+        entries = [item for item in self.multiconsole_library.list_entries()
+                   if item.game_id == game.id and item.platform == game.platform]
+        if not entries:
+            raise ValueError("Importez d'abord ce jeu dans la bibliothèque mGBA.")
+        if len(entries) != 1:
+            raise ValueError("Plusieurs révisions existent pour ce jeu ; sélection explicite nécessaire.")
+        entry = entries[0]
+        self.multiconsole_library.verified_master(entry)
+        _verify_executable(self.mgba_component)
+        run = self.manager.create(values.get("name"), game.id, generation=game.generation,
+                                  game_code=entry.game_code, region=entry.region, revision=entry.revision,
+                                  rom_fingerprint=entry.sha256,
+                                  launch_profile={"emulator_kind": "mgba", "_mgba_sha256": entry.sha256})
+        try:
+            paths = prepare_mgba_run(self.manager, run.run_id, self.multiconsole_library, entry)
+            runtime = prepare_runtime(paths, self.mgba_component, entry)
+            run.launch_profile.update(rom_path=str(paths.rom), emulator_path=str(runtime.executable),
+                                      save_path=str(paths.saves / (entry.game_id + ".sav")),
+                                      save_state_directory=str(paths.states), save_state_stem=entry.game_id,
+                                      backup_directory=str(paths.backups))
+            self.manager.save(run)
+            return {"run_id": run.run_id, "error": ""}
+        except (OSError, ValueError) as exc:
             return {"run_id": run.run_id, "error": str(exc)}

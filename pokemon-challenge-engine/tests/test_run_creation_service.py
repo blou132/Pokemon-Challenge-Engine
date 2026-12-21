@@ -43,6 +43,51 @@ def test_creation_prepares_independent_copy_without_activation(catalog, environm
     assert env.rom.read_bytes() == before
 
 
+def test_mgba_creation_prepares_private_data_without_launching(catalog, tmp_path, monkeypatch):
+    from app.services import mgba_runtime
+    from app.services.multiconsole_library import MultiConsoleLibrary
+    from app.services.run_creation_service import RunCreationService
+    from test_multiconsole_library import cartridge
+    source = tmp_path / "source.gba"
+    source.write_bytes(cartridge())
+    library = MultiConsoleLibrary(tmp_path / "library")
+    entry = library.import_gba(source).entry
+    component = tmp_path / "mGBA.exe"
+    component.write_bytes(b"synthetic executable")
+    monkeypatch.setattr(mgba_runtime, "VERIFIED_EXECUTABLE_SHA256", sha256(component.read_bytes()).hexdigest())
+    manager = RunManager(tmp_path / "runs")
+    service = RunCreationService(catalog, manager, None, None,
+                                 multiconsole_library=library, mgba_component=component)
+    result = service.create({"game_id": "emerald", "name": "Mon aventure", "source": "classic",
+                             "profile_id": None, "save_mode": "new", "save_path": None})
+    assert result["error"] == ""
+    run = manager.load(result["run_id"])
+    assert run.launch_profile["emulator_kind"] == "mgba"
+    assert Path(run.launch_profile["rom_path"]).read_bytes() == source.read_bytes()
+    assert Path(run.launch_profile["rom_path"]) != library.master_path(entry)
+    assert Path(run.launch_profile["emulator_path"]).read_bytes() == component.read_bytes()
+    assert Path(run.launch_profile["backup_directory"]).is_dir()
+    assert manager.active_id is None and source.read_bytes() == cartridge()
+
+
+def test_mgba_creation_refuses_ambiguous_masters_before_creating_a_run(catalog, tmp_path):
+    from app.services.multiconsole_library import MultiConsoleLibrary
+    from app.services.run_creation_service import RunCreationService
+    from test_multiconsole_library import cartridge
+    source = tmp_path / "source.gba"
+    library = MultiConsoleLibrary(tmp_path / "library")
+    source.write_bytes(cartridge(revision=0))
+    library.import_gba(source)
+    source.write_bytes(cartridge(revision=1))
+    library.import_gba(source)
+    manager = RunManager(tmp_path / "runs")
+    service = RunCreationService(catalog, manager, None, None,
+                                 multiconsole_library=library, mgba_component=tmp_path / "mGBA.exe")
+    with pytest.raises(ValueError, match="révisions"):
+        service.create({"game_id": "emerald", "name": "Mon aventure", "source": "classic"})
+    assert manager.list_runs() == []
+
+
 def test_save_import_copies_without_touching_source(catalog, environment):
     env = environment
     before = sha256(env.save.read_bytes()).hexdigest()

@@ -48,7 +48,7 @@ class MgbaWorkspace(QWidget):
         controls.setObjectName("card")
         left = QVBoxLayout(controls)
         left.addWidget(QLabel("COMMANDES"))
-        info = QLabel("Déplacements : flèches\nA : X · B : Z\nL : A · R : S\nStart : Entrée · Select : Retour arrière\n\nManette : configuration native mGBA.")
+        info = QLabel("Déplacements : flèches\nA : X · B : Z\nL : A · R : S\nStart : Entrée · Select : Retour arrière\n\nManette : configuration dans PCE non disponible ; fonctionnement à vérifier.")
         info.setWordWrap(True)
         left.addWidget(info)
         left.addStretch()

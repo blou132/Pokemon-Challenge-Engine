@@ -43,6 +43,13 @@ class MultiConsoleImport:
     imported: bool
 
 
+@dataclass(frozen=True, slots=True)
+class DirectoryImportResult:
+    path: Path
+    result: MultiConsoleImport | None = None
+    error: str | None = None
+
+
 def _validate(entry: MultiConsoleEntry) -> None:
     if (not isinstance(entry.game_code, str) or not re.fullmatch(r"[A-Z0-9]{4}", entry.game_code)
             or _PREFIXES.get(entry.game_code[:3]) != entry.game_id
@@ -127,6 +134,26 @@ class MultiConsoleLibrary:
             raise ValueError("ROM maîtresse non enregistrée dans la bibliothèque.")
         self._verify_master(entry)
         return self.master_path(entry)
+
+    def import_gba_directory(self, folder: str | Path) -> tuple[DirectoryImportResult, ...]:
+        root = local_path(folder)
+        if not root.is_dir():
+            raise ValueError("Le dossier local de ROM sources est introuvable.")
+        paths = []
+        with os.scandir(root) as children:
+            for count, child in enumerate(children):
+                if count >= 2048:
+                    raise ValueError("Dossier source trop volumineux (2048 entrées maximum).")
+                path = Path(child.path)
+                if path.suffix.casefold() == ".gba" and not child.is_dir(follow_symlinks=False):
+                    paths.append(path)
+        results = []
+        for path in sorted(paths, key=lambda item: item.name.casefold()):
+            try:
+                results.append(DirectoryImportResult(path, self.import_gba(path)))
+            except (OSError, ValueError) as exc:
+                results.append(DirectoryImportResult(path, error=str(exc)))
+        return tuple(results)
 
     def import_gba(self, source: str | Path) -> MultiConsoleImport:
         path = _regular(local_path(source))

@@ -136,3 +136,19 @@ def test_verified_master_requires_registered_unmodified_entry(tmp_path):
     library.master_path(entry).write_bytes(b"corrupt")
     with pytest.raises(ValueError, match="maîtresse"):
         library.verified_master(entry)
+
+
+def test_directory_import_reports_each_gba_and_leaves_other_formats_alone(tmp_path):
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    (sources / "good.gba").write_bytes(cartridge())
+    (sources / "bad.gba").write_bytes(b"not a ROM")
+    (sources / "existing.nds").write_bytes(b"unchanged")
+    library = MultiConsoleLibrary(tmp_path / "library")
+    results = library.import_gba_directory(sources)
+    assert [item.path.name for item in results] == ["bad.gba", "good.gba"]
+    assert results[0].error and results[0].result is None
+    assert results[1].error is None and results[1].result.imported
+    assert (sources / "existing.nds").read_bytes() == b"unchanged"
+    again = library.import_gba_directory(sources)
+    assert again[1].result.imported is False

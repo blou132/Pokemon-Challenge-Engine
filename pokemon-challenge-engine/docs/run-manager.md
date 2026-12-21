@@ -1,6 +1,6 @@
 # Mes parties
 
-Guide du parcours de la refonte melonDS, mis à jour le 15 novembre 2026.
+Guide du parcours de la refonte melonDS, mis à jour le 21 décembre 2026.
 Les validations historiques V0.4.1 restent dans le [rapport de vérification](verification.md).
 Elles ne valident pas automatiquement cette interface ni son nouvel EXE.
 
@@ -16,15 +16,15 @@ les règles sans remplacer les vérifications de compatibilité de la création.
 
 ## Créer une aventure
 
-1. Dans **Accueil**, choisir l'un des neuf jeux puis **Préparer une partie**.
+1. Dans **Mes parties**, choisir l'un des neuf jeux puis **Nouvelle partie**.
 2. Dans la page intégrée, choisir **Configuration** : **Partie classique** ou un
    challenge enregistré compatible. Le **Nom de la partie** est proposé et modifiable.
 3. Cliquer sur **Créer la partie**. La copie et les contrôles s'effectuent hors du
-   thread graphique. Le jeu reste fixé ; revenir à l'Accueil pour en choisir un autre.
+   thread graphique. Le jeu reste fixé ; revenir à la bibliothèque pour en choisir un autre.
 4. La carte apparaît dans **Mes parties**. Cliquer ensuite sur **Jouer** : créer
    une aventure ne lance pas automatiquement l'émulateur.
 
-Le bouton **Nouvelle partie** de Mes parties ramène au choix du jeu. Pour composer
+Le bouton **Nouvelle partie** de la fiche du jeu conserve ce choix. Pour composer
 une configuration, utiliser **Challenges** puis l'enregistrer avant de créer
 l'aventure. **Créer une partie** depuis un challenge présélectionne ce modèle et
 son jeu. Les règles, paramètres et seed sont copiés dans l'aventure ; modifier ou
@@ -65,7 +65,7 @@ du formulaire normal :
   des sauvegardes batterie.
 
 Une ancienne partie DeSmuME reste visible avec son identité, ses règles et son
-historique. **Détails et règles → Sauvegardes → Copier cette aventure vers melonDS…**
+historique. **Détails → Sauvegardes → Copier cette aventure vers melonDS…**
 prépare une migration explicite avant de jouer. La ROM est copiée et vérifiée,
 sans nouvelle randomisation. La dernière sauvegarde du jeu compatible est copiée
 puis convertie dans le nouvel espace `play-melonds/`. L'ancien `play/`, les fichiers
@@ -78,11 +78,12 @@ Les formats acceptés, refus et contrôles sont détaillés dans la
 
 ## Retrouver et reprendre
 
-La liste combine recherche par nom, génération, jeu, challenge et statut. Les
+La bibliothèque regroupe les neuf jeux par génération. Chaque fiche de jeu
+propose une recherche par nom et des filtres de challenge et de statut ; les
 tris portent sur la dernière session, la création, le nom et le temps suivi.
 Après création, la carte est mise en évidence ; seuls les filtres qui la
 masqueraient sont réinitialisés, avec une indication. Le résumé discret de
-bibliothèque donne accès à ses vérifications.
+bibliothèque s'ouvre dans les paramètres.
 
 **Jouer** ou **Reprendre** vérifie l'environnement de cette aventure, active son
 identifiant puis ouvre l'espace de jeu intégré. Ses fichiers indépendants priment
@@ -108,7 +109,7 @@ explicitement en préparation ou en cours. Aucun statut « partie perdue » n'es
 
 ## Consulter et corriger la progression
 
-**Détails et règles** comporte six sections : Aperçu, Progression, Équipe, Règles,
+**Détails** comporte six sections : Aperçu, Progression, Équipe, Règles,
 Historique et Sauvegardes. Elles présentent les règles copiées, notes, dates,
 événements, badges et captures consignés, équipe observée et fichiers associés.
 Le panneau en jeu s'adapte aux règles actives ; les informations inconnues restent

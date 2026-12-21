@@ -8,7 +8,7 @@ Chaque lecture mémoire devra être vérifiée pour le jeu, la région et la ré
 La refonte se poursuit sur `feat/melonds-integration`, avec l'application
 **0.5.0 en validation** et melonDS comme unique émulateur. Les cinq rubriques sont
 **Accueil**, **Mes parties**, **Challenges**, **Règles** et **Paramètres**.
-L'Accueil fixe le jeu ; la création intégrée demande une configuration et un nom,
+Mes parties regroupe les aventures par jeu ; la création intégrée demande une configuration et un nom,
 prépare les copies, puis laisse choisir **Jouer**. Les challenges réutilisables
 sont créés et modifiés séparément des aventures et de leur progression.
 

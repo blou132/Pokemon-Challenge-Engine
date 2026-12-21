@@ -59,6 +59,7 @@ class MainWindow(QMainWindow):
         self._installation_watch.timeout.connect(self._watch_installation)
         self.runs = RunManager(base_dir / "runs")
         self.runs_page = None
+        self.adventure_saves_page = None
         self.run_controller = RunController(base_dir / "runs", self)
         self.run_controller.activated.connect(self._run_activated)
         self.run_controller.changed.connect(self._run_changed)
@@ -128,7 +129,7 @@ class MainWindow(QMainWindow):
         self.settings_page = SettingsPage(self.config_service, self.config, catalog.games.values(),
                                           library_service=library_service)
         self.new_run_page = NewRunPage(catalog)
-        self.new_run_page.back_requested.connect(lambda: self.navigate(0))
+        self.new_run_page.back_requested.connect(self._back_from_creation)
         self.new_run_page.create_requested.connect(self._create_run)
         self.bridge_controller = BridgeController(base_dir, self)
         self.bridge_controller.state_changed.connect(self.run_controller.consume)
@@ -137,8 +138,9 @@ class MainWindow(QMainWindow):
             self.pages.addWidget(page)
         main.addWidget(self.pages, 1)
         self.setCentralWidget(center)
-        self.home_page.create_requested.connect(lambda game_id: self.new_run(game_id=game_id))
-        self.home_page.runs_requested.connect(lambda: self.navigate(6))
+        self.home_page.runs_requested.connect(self.open_runs_library)
+        self.home_page.challenges_requested.connect(lambda: self.navigate(3))
+        self.home_page.settings_requested.connect(lambda: self.navigate(4))
         self.challenge_page.back_requested.connect(lambda: self.navigate(3))
         self.challenge_page.saved.connect(self.profile_saved)
         self.challenge_page.start_run_requested.connect(self.new_run)
@@ -177,7 +179,7 @@ class MainWindow(QMainWindow):
             if self.runs_page is None:
                 from app.ui.runs_page import RunsPage
                 self.runs_page = RunsPage(self.catalog, self.runs)
-                self.runs_page.new_requested.connect(self.new_run)
+                self.runs_page.new_requested.connect(lambda game_id: self.new_run(game_id=game_id))
                 self.runs_page.installation_requested.connect(self.open_installation)
                 self.runs_page.detection_requested.connect(lambda: self.refresh_installation(force=True))
                 self.runs_page.resume_requested.connect(self.resume_run)
@@ -322,7 +324,7 @@ class MainWindow(QMainWindow):
         if profile is not None:
             game_id = profile.challenge.game_id
         if game_id is None:
-            self.navigate(0)
+            self.open_runs_library()
             return
         options = GameModeConfigStore(self.base_dir, self.config).load()["launch_profiles"]
         if self._discovery_report and self._discovery_report.get("library"):
@@ -333,7 +335,17 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(str(exc))
             return
         self.pages.setCurrentWidget(self.new_run_page)
-        self.nav_buttons[0].setChecked(True)
+        self.nav_buttons[6].setChecked(True)
+
+    def open_runs_library(self):
+        self.navigate(6)
+        if self.pages.currentWidget() is self.runs_page:
+            self.runs_page.show_library()
+
+    def _back_from_creation(self):
+        self.navigate(6)
+        if self.pages.currentWidget() is self.runs_page:
+            self.runs_page.open_game(self.new_run_page._game_id)
 
     def _create_run(self, values):
         if self.create_prepare.is_busy:
@@ -701,6 +713,39 @@ class MainWindow(QMainWindow):
             self.runs_page.refresh_visible()
 
     def _run_saves(self, run_id):
+        if self.adventure_saves_page is None:
+            from app.ui.adventure_saves_page import AdventureSavesPage
+            self.adventure_saves_page = AdventureSavesPage(self.catalog, self.runs)
+            self.adventure_saves_page.back_requested.connect(self._back_from_saves)
+            self.adventure_saves_page.manage_requested.connect(self._manage_run_saves)
+            self.pages.addWidget(self.adventure_saves_page)
+        if not self.adventure_saves_page.bind_run(run_id):
+            self.statusBar().showMessage("Cette aventure n'est plus disponible.")
+            return
+        active = self.run_controller.active_run
+        can_manage = active is not None and active.run_id == run_id and self._validate_requested_run(run_id)
+        self.adventure_saves_page.manage_button.setEnabled(can_manage)
+        self.adventure_saves_page.manage_button.setToolTip(
+            "" if can_manage else "Reprenez cette aventure avec Jouer pour gérer ses sauvegardes.")
+        if self.runs_page is not None:
+            dialog = self.runs_page._dialogs.get(run_id)
+            if dialog is not None:
+                dialog.close()
+        self.pages.setCurrentWidget(self.adventure_saves_page)
+        self.nav_buttons[6].setChecked(True)
+        # This page is reused for every adventure; do not retain the previous
+        # inventory's scroll position when opening a different one.
+        from PySide6.QtWidgets import QScrollArea
+        scroll = self.adventure_saves_page.findChild(QScrollArea)
+        if scroll is not None:
+            scroll.verticalScrollBar().setValue(0)
+
+    def _back_from_saves(self, game_id):
+        self.navigate(6)
+        if self.pages.currentWidget() is self.runs_page:
+            self.runs_page.open_game(game_id)
+
+    def _manage_run_saves(self, run_id):
         active = self.run_controller.active_run
         if active is None or active.run_id != run_id:
             self.statusBar().showMessage("Reprenez cette partie avant d'ouvrir ses sauvegardes.")

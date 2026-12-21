@@ -99,6 +99,7 @@ def test_startup_without_games_keeps_home_and_library_usable_without_popup(start
     assert window.pages.currentWidget() is window.home_page
     window.navigate(6)
     until(qt_app, lambda: not window.discovery_runner.is_busy)
+    window.runs_page.open_game("white")
     assert window.runs_page.new_button.isEnabled()
     assert window.runs.list_runs() == [] and startup.popups == []
 

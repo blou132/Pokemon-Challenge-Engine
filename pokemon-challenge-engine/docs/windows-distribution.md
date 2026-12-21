@@ -34,14 +34,30 @@ avant extraction. Les save states `.ml1` et les sauvegardes `.sav.bak` sont
 2. Ouvrir `Pokemon-Challenge-Engine.exe` par double-clic. Conserver les dossiers
    `_internal` et `third-party` près de lui ; aucune installation Python ou Java
    supplémentaire n’est demandée par ce paquet.
-3. Laisser la bibliothèque être vérifiée. Depuis **Accueil**, choisir l'un des
-   neuf jeux, puis **Préparer une partie**. Le formulaire garde ce jeu et demande
+3. Laisser la bibliothèque être vérifiée. Depuis **Mes parties**, choisir l'un des
+   neuf jeux regroupés par génération, puis **Nouvelle partie**. Le formulaire garde ce jeu et demande
    seulement **Configuration** et **Nom de la partie**. **Créer la partie** prépare
    ses copies ; **Jouer** lance ensuite melonDS. **Mes parties** permet de reprendre
    les aventures existantes et **Challenges** gère les configurations réutilisables.
    Si un jeu manque, ouvrir **Paramètres → Bibliothèque de jeux**.
 4. Le raccourci Bureau est facultatif : utiliser `Create-Desktop-Shortcut.vbs`.
    Les erreurs de l’application sont consignées dans `logs` du dossier de données.
+
+**Accueil** présente l'application et les raccourcis. **Mes parties** contient
+la bibliothèque visuelle : les illustrations géométriques sont dessinées localement,
+sans jaquettes téléchargées. Chaque jeu ouvre sa propre liste d'aventures avec
+nom, challenge, progression, recherche, tri et filtres locaux. Les commandes
+**Jouer**, **Détails**, **Sauvegardes**, **Archiver** et **Supprimer** portent sur
+l'aventure choisie. Archiver conserve les fichiers ; Supprimer affiche l'inventaire
+et exige une confirmation. Les anciennes aventures hors catalogue restent accessibles.
+
+**Sauvegardes** ouvre un inventaire intégré, également consultable pour une aventure
+inactive : sauvegarde normale, backups de ce fichier précis et slots melonDS de
+l'aventure. La consultation ne lance rien et ne change pas la partie active.
+Pour sauvegarder ou restaurer depuis le gestionnaire existant, reprendre d'abord
+l'aventure avec **Jouer**. Le lancement de melonDS sous Smart App Control reste
+soumis à la disponibilité d'un binaire accepté par Windows ; ce développement
+ne fournit aucune nouvelle signature reconnue.
 
 Pour chaque nouvelle livraison, consigner son dossier, les SHA256, la révision
 du code et les essais effectivement réalisés dans un rapport distinct. Le

@@ -140,9 +140,12 @@ def test_runs_summary_is_compact_and_reports_real_availability(qt_app, catalog, 
         assert not hasattr(widget, "installation_games")
         states = {game.id: {"status": "ready"} for game in catalog.games.values() if game.supports_melonds}
         widget.set_detection_state({"ready": True, "game_states": states, "emulators": [{"emulator_kind": "melonds"}]})
-        assert widget.installation_label.text() == "9 jeux disponibles — melonDS prêt"
+        assert len(widget.game_cards) == 9
+        assert all(tile.state_label.text() == "Dans votre bibliothèque" for tile in widget.game_cards.values())
+        assert not hasattr(widget, "installation_label")
         states["white"]["status"] = "needs_attention"
         widget.set_detection_state({"ready": False, "game_states": states, "emulators": []})
-        assert widget.installation_label.text() == "8 jeux disponibles — melonDS à vérifier"
+        assert widget.game_cards["white"].state_label.text() == "Bibliothèque à vérifier"
+        assert sum(tile.state_label.text() == "Dans votre bibliothèque" for tile in widget.game_cards.values()) == 8
     finally:
         widget.close()

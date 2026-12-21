@@ -51,6 +51,10 @@ def test_library_zero_one_twenty_runs(qt_app, catalog, manager, count):
     for index in range(count):
         create(manager, catalog, f"Partie {index:02d}")
     page = RunsPage(catalog, manager)
+    assert page.selected_game_id is None
+    assert not page.cards and not page.visible_run_ids
+    assert len(page.game_cards) == 9
+    assert page.open_game("white")
     assert len(page.cards) == count
     assert len(page.visible_run_ids) == count
     assert page.empty_label.isHidden() == bool(count)
@@ -63,6 +67,7 @@ def test_library_zero_one_twenty_runs(qt_app, catalog, manager, count):
 def test_library_unknown_counts_are_not_zero(qt_app, catalog, manager):
     create(manager, catalog)
     page = RunsPage(catalog, manager)
+    assert page.open_game("white")
     text = page.cards[0].stats_label.text()
     for field in ("Captures", "Morts", "Badges"):
         assert f"{field} : Non renseigné" in text
@@ -72,7 +77,10 @@ def test_library_unknown_counts_are_not_zero(qt_app, catalog, manager):
 def test_library_search_casefold_name(qt_app, catalog, manager):
     first = create(manager, catalog, "Blanc Nuzlocke")
     create(manager, catalog, "Noir Classique", "black")
+    create(manager, catalog, "Autre aventure", "white")
+    create(manager, catalog, "Blanc dans le nom seulement", "black")
     page = RunsPage(catalog, manager)
+    assert page.open_game("white")
     page.search_edit.setText("  BLANC  ")
     assert page.visible_run_ids == [first.run_id]
     page.search_edit.setText("absent")
@@ -81,13 +89,34 @@ def test_library_search_casefold_name(qt_app, catalog, manager):
     close(page, qt_app)
 
 
-@pytest.mark.parametrize("combo,value", [("game_combo", "white"), ("challenge_combo", "nuzlocke"), ("status_combo", "active")])
+def test_game_navigation_strictly_separates_runs(qt_app, catalog, manager):
+    white = create(manager, catalog, "Blanc Classique", "white")
+    black = create(manager, catalog, "Noir Classique", "black")
+    create(manager, catalog, "Blanc 2 Classique", "white2")
+    page = RunsPage(catalog, manager)
+    page.game_cards["white"].click()
+    assert page.selected_game_id == "white"
+    assert page.visible_run_ids == [white.run_id]
+    page.show_library()
+    assert page.selected_game_id is None
+    assert not page.cards and not page.visible_run_ids
+    page.game_cards["black"].click()
+    assert page.selected_game_id == "black"
+    assert page.visible_run_ids == [black.run_id]
+    assert len(manager.list_runs()) == 3
+    close(page, qt_app)
+
+
+@pytest.mark.parametrize("combo,value", [("challenge_combo", "nuzlocke"), ("status_combo", "active")])
 def test_library_filters(qt_app, catalog, manager, combo, value):
     first = create(manager, catalog, rules=("nuzlocke", "permanent_death", "species_clause"))
     first.status = "active"
     manager.save(first)
     create(manager, catalog, "Noir Classique", "black")
+    second = create(manager, catalog, "Blanc Classique", "white")
     page = RunsPage(catalog, manager)
+    assert page.open_game("white")
+    assert set(page.visible_run_ids) == {first.run_id, second.run_id}
     control = getattr(page, combo)
     control.setCurrentIndex(control.findData(value))
     assert page.visible_run_ids == [first.run_id]
@@ -98,16 +127,20 @@ def test_library_classic_filter(qt_app, catalog, manager):
     create(manager, catalog, rules=("monotype",))
     classical = create(manager, catalog, "Classique")
     page = RunsPage(catalog, manager)
+    assert page.open_game("white")
     page.challenge_combo.setCurrentIndex(page.challenge_combo.findData("classic"))
     assert page.visible_run_ids == [classical.run_id]
     close(page, qt_app)
 
 
-def test_generation_filter_not_hardwired_to_five(qt_app, catalog, manager):
+def test_legacy_game_navigation_not_hardwired_to_five(qt_app, catalog, manager):
     create(manager, catalog)
     other = manager.create("Future génération", "future_game", generation=9)
     page = RunsPage(catalog, manager)
-    page.generation_combo.setCurrentIndex(page.generation_combo.findData(9))
+    assert "future_game" in page.legacy_cards
+    assert "future_game" not in page.game_cards
+    page.legacy_cards["future_game"].click()
+    assert page.selected_game_id == "future_game"
     assert page.visible_run_ids == [other.run_id]
     close(page, qt_app)
 
@@ -117,6 +150,7 @@ def test_future_generation_does_not_invent_eight_badges(qt_app, catalog, manager
     run.badges = 12
     manager.save(run)
     page = RunsPage(catalog, manager)
+    assert page.open_game("future_game")
     assert "Badges : 12 (manuel)" in page.cards[0].stats_label.text()
     details = page.open_details(run.run_id)
     assert details.badge_plus.isEnabled()
@@ -136,6 +170,7 @@ def test_library_sort(qt_app, catalog, manager, sort, expected):
     manager.save(zeta)
     create(manager, catalog, "Alpha")
     page = RunsPage(catalog, manager)
+    assert page.open_game("white")
     page.sort_combo.setCurrentIndex(page.sort_combo.findData(sort))
     assert [card.name_label.text() for card in page.cards] == expected
     close(page, qt_app)
@@ -144,7 +179,10 @@ def test_library_sort(qt_app, catalog, manager, sort, expected):
 def test_resume_emits_existing_id_without_creating_run(qt_app, catalog, manager):
     run = create(manager, catalog)
     page = RunsPage(catalog, manager)
+    assert page.open_game("white")
     spy = QSignalSpy(page.resume_requested)
+    assert page.cards[0].resume_button.text() == "Jouer"
+    assert page.cards[0].details_button.text() == "Détails"
     page.cards[0].resume_button.click()
     assert spy.at(0) == [run.run_id]
     assert len(manager.list_runs()) == 1
@@ -158,6 +196,7 @@ def test_archived_requires_explicit_status_change(qt_app, catalog, manager):
     run.status = "archived"
     manager.save(run)
     page = RunsPage(catalog, manager)
+    assert page.open_game("white")
     assert not page.cards[0].resume_button.isEnabled()
     close(page, qt_app)
 
@@ -305,6 +344,7 @@ def test_badges_manual_signal_does_not_invent_auto_reading(qt_app, catalog, mana
 def test_save_manager_reused_by_signal(qt_app, catalog, manager):
     run = create(manager, catalog)
     page = RunsPage(catalog, manager)
+    assert page.open_game("white")
     spy = QSignalSpy(page.saves_requested)
     details = page.open_details(run.run_id)
     details.saves_requested.emit(run.run_id)
@@ -456,12 +496,13 @@ def test_library_and_details_fit_target_windows(qt_app, catalog, manager, size, 
     for index in range(count):
         create(manager, catalog, f"Blanc Nuzlocke #{index + 1}")
     page = RunsPage(catalog, manager)
+    assert page.open_game("white")
     page.setStyleSheet(STYLESHEET)
     page.resize(size[0] - 220, size[1] - 50)
     page.show()
     qt_app.processEvents()
     assert page.minimumSizeHint().width() <= size[0] - 220
-    scroll = page.findChild(QScrollArea)
+    scroll = page.game_page.findChild(QScrollArea)
     if count == 20:
         assert scroll.verticalScrollBar().maximum() > 0
     assert not page.grab().isNull()
@@ -493,6 +534,7 @@ def test_refreshed_library_waits_for_readable_card_layout(qt_app, catalog, tmp_p
         window.nav_buttons[4].click()
         window.runs_button.click()
         window.runs_page.refresh()
+        assert window.runs_page.open_game("white")
         geometry = wait_for_run_card_layout(qt_app, window.runs_page, run.run_id)
         assert geometry["stats"]["height"] >= geometry["stats"]["required_height"]
         assert geometry["resume"]["height"] >= geometry["resume"]["required_height"]

@@ -22,10 +22,10 @@ class NewRunPage(QWidget):
         self._profiles = {}
         self._launch_profiles = {}
         layout = page_layout(self, "Nouvelle partie", "Une aventure, ses règles et ses sauvegardes.")
-        back = QPushButton("← Choisir un autre jeu")
-        back.clicked.connect(self.back_requested)
+        self.back_button = QPushButton("← Retour aux parties de ce jeu")
+        self.back_button.clicked.connect(self.back_requested)
         row = QHBoxLayout()
-        row.addWidget(back)
+        row.addWidget(self.back_button)
         row.addStretch()
         layout.addLayout(row)
         frame, box = card()
@@ -108,7 +108,7 @@ class NewRunPage(QWidget):
 
     def selection(self):
         if self._game_id is None:
-            raise ValueError("Choisissez votre jeu depuis l'Accueil.")
+            raise ValueError("Choisissez votre jeu dans Mes parties.")
         name = self.name_edit.text().strip()
         if not name or "\0" in name:
             raise ValueError("Donnez un nom à votre partie.")

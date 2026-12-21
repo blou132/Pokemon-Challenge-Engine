@@ -63,6 +63,7 @@ def run_check(application, window, paths, report_path: Path) -> None:
         assert window.pages.currentWidget() is window.settings_page
         window.runs_button.click()
         window.runs_page.refresh()
+        window.runs_page.open_game(run.game_id)
         assert window.pages.currentWidget() is window.runs_page
         report["card_layout"] = wait_for_run_card_layout(application, window.runs_page, run.run_id)
         assert len(window.catalog.games) >= 4 and len(window.catalog.rules) >= 15

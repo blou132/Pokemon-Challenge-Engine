@@ -157,6 +157,7 @@ def test_library_forwards_delete_and_removes_details_after_confirmed_deletion(qt
     run = manager.create("Partie à supprimer", "white")
     kept = manager.create("Partie conservée", "white")
     page = RunsPage(catalog, manager)
+    page.open_game("white")
     details = page.open_details(run.run_id)
     actions = QSignalSpy(page.action_requested)
     details.delete_button.click()

@@ -201,9 +201,11 @@ def test_normal_creation_never_inherits_a_battery(qt_app, catalog):
 
 def test_created_run_immediately_appears_with_confirmation(qt_app, catalog, manager):
     page = RunsPage(catalog, manager)
+    assert page.selected_game_id is None
     assert not page.cards
     run = manager.create("Pokémon Blanc — Classique", "white")
     assert page.notify_created(run.run_id)
+    assert page.selected_game_id == "white"
     assert page.visible_run_ids == [run.run_id]
     assert page.summary.text() == "1 partie affichée · 1 enregistrée"
     assert page.creation_feedback.text() == "Partie créée"
@@ -212,16 +214,33 @@ def test_created_run_immediately_appears_with_confirmation(qt_app, catalog, mana
     close(page, qt_app)
 
 
-@pytest.mark.parametrize("filter_name,value", [("search_edit", "Noir"), ("game_combo", "black"),
+@pytest.mark.parametrize("filter_name,value", [("search_edit", "Noir"),
                                                 ("challenge_combo", "nuzlocke"), ("status_combo", "finished")])
 def test_new_run_cannot_be_hidden_by_stale_filter(qt_app, catalog, manager, filter_name, value):
     page = RunsPage(catalog, manager)
+    assert page.open_game("white")
     control = getattr(page, filter_name)
     control.setText(value) if filter_name == "search_edit" else choose(control, value)
     run = manager.create("Blanc Classique", "white")
     assert page.notify_created(run.run_id)
+    assert page.selected_game_id == "white"
     assert page.visible_run_ids == [run.run_id]
     assert "Filtres réinitialisés" in page.creation_feedback.text()
+    close(page, qt_app)
+
+
+def test_created_run_opens_its_game_after_browsing_another_game(qt_app, catalog, manager):
+    previous = manager.create("Noir Classique", "black")
+    page = RunsPage(catalog, manager)
+    assert page.open_game("black")
+    assert page.visible_run_ids == [previous.run_id]
+    run = manager.create("Blanc Classique", "white")
+    assert page.notify_created(run.run_id)
+    assert page.selected_game_id == "white"
+    assert page.visible_run_ids == [run.run_id]
+    assert page.creation_feedback.text() == "Partie créée"
+    assert page.cards[0].highlighted
+    assert len(manager.list_runs()) == 2
     close(page, qt_app)
 
 
@@ -230,11 +249,11 @@ def test_matching_filters_preserved_and_new_highlight_does_not_activate(qt_app, 
     manager.set_active_id(first.run_id)
     page = RunsPage(catalog, manager)
     page.set_active_run(first.run_id)
-    choose(page.game_combo, "white")
+    assert page.open_game("white")
     page.search_edit.setText("Blanc")
     second = manager.create("Blanc B", "white")
     page.notify_created(second.run_id)
-    assert page.game_combo.currentData() == "white"
+    assert page.selected_game_id == "white"
     assert page.search_edit.text() == "Blanc"
     assert page.active_run_id == first.run_id and manager.active_id == first.run_id
     assert page.highlighted_run_id == second.run_id

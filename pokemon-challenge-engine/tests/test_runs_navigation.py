@@ -44,8 +44,8 @@ def test_home_is_primary_and_five_sections_have_distinct_purposes(window):
 
 def test_navigation_preserves_run_filters_and_in_progress_editor_without_saving(window):
     window.navigate(6)
+    window.runs_page.open_game("white")
     window.runs_page.search_edit.setText("Mon aventure")
-    choose(window.runs_page.game_combo, "white")
     window.nav_buttons[3].click()
     assert window.pages.currentWidget() is window.profile_page
     assert window.nav_buttons[3].isChecked()
@@ -55,7 +55,7 @@ def test_navigation_preserves_run_filters_and_in_progress_editor_without_saving(
     window.challenge_page.seed_edit.setText("12345")
     window.nav_buttons[6].click()
     assert window.runs_page.search_edit.text() == "Mon aventure"
-    assert window.runs_page.game_combo.currentData() == "white"
+    assert window.runs_page.selected_game_id == "white"
     # Navigation preserves a draft; an explicit new-model action may reset it.
     window.navigate(1)
     assert window.challenge_page.name_edit.text() == "Mon brouillon"
@@ -65,12 +65,13 @@ def test_navigation_preserves_run_filters_and_in_progress_editor_without_saving(
     assert window.runs.list_runs() == [] and window.profiles.list_profiles() == []
 
 
-def test_all_nine_home_cards_open_the_same_page_with_a_fixed_game(window):
-    assert len(window.home_page.game_cards) == 9
-    for game_id, card in window.home_page.game_cards.items():
-        window.navigate(0)
-        next(button for button in card.findChildren(QPushButton)
-             if button.text().startswith("Préparer une partie")).click()
+def test_all_nine_library_cards_open_the_same_page_with_a_fixed_game(window):
+    window.open_runs_library()
+    assert len(window.runs_page.game_cards) == 9
+    for game_id, card in window.runs_page.game_cards.items():
+        window.open_runs_library()
+        card.click()
+        window.runs_page.new_button.click()
         assert window.pages.currentWidget() is window.new_run_page
         values = window.new_run_page.selection()
         assert values["game_id"] == game_id and values["source"] == "classic"
@@ -79,8 +80,9 @@ def test_all_nine_home_cards_open_the_same_page_with_a_fixed_game(window):
         assert window.runs.list_runs() == [] and window.profiles.list_profiles() == []
     window.nav_buttons[6].click()
     assert window.pages.currentWidget() is window.runs_page
-    window.runs_page.new_button.click()
-    assert window.pages.currentWidget() is window.home_page
+    window.runs_page.back_button.click()
+    assert window.runs_page.selected_game_id is None
+    assert window.runs_page.stack.currentWidget() is window.runs_page.library_page
 
 
 @pytest.mark.parametrize("source", ["classic", "profile"])
@@ -102,7 +104,7 @@ def test_creation_shows_frozen_rules_and_requires_explicit_play(window, qt_app, 
     assert run.badges is None and run.total_play_seconds == 0
     assert window.pages.currentWidget() is window.runs_page
     card, = window.runs_page.cards
-    next(button for button in card.findChildren(QPushButton) if button.text() == "Détails et règles").click()
+    card.details_button.click()
     details = window.runs_page._dialogs[run.run_id]
     rules = details.rules_view.toPlainText()
     assert "Règles figées" in rules
@@ -145,9 +147,9 @@ def test_back_from_creation_preserves_existing_runs_and_models(window):
     original_run = deepcopy(window.runs.load(run.run_id).to_dict())
     window.new_run(profile=model)
     window.new_run_page.name_edit.setText("Brouillon abandonné")
-    next(button for button in window.new_run_page.findChildren(QPushButton)
-         if "Choisir un autre jeu" in button.text()).click()
-    assert window.pages.currentWidget() is window.home_page
+    window.new_run_page.back_button.click()
+    assert window.pages.currentWidget() is window.runs_page
+    assert window.runs_page.selected_game_id == model.challenge.game_id
     assert window.profiles.load(model.id) == original_model
     assert window.runs.load(run.run_id).to_dict() == original_run
     assert len(window.runs.list_runs()) == 1

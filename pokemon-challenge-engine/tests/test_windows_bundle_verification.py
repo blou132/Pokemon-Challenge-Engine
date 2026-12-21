@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import zipfile
 
 import pytest
@@ -46,6 +47,15 @@ def test_verified_zip_extracts_only_to_new_directory(verifier, tmp_path):
         verifier.verify(archive, target)
 
 
+@pytest.mark.parametrize("suffix", ["3ds", "CCI", "cxi", "cia", "n64", "z64", "v64", "iso", "gcm",
+                                     "rvz", "wbfs", "wud", "wux", "wua", "nsp", "xci", "nca", "rpx"])
+def test_git_ignores_multiconsole_games_and_backup_suffixes(suffix):
+    root = Path(__file__).resolve().parents[2]
+    for ending in (suffix, suffix + ".backup"):
+        result = subprocess.run(["git", "check-ignore", "--no-index", "--quiet", "pce-test." + ending], cwd=root)
+        assert result.returncode == 0
+
+
 @pytest.mark.parametrize("options,reason", [
     ({"changed": True}, "checksum mismatch"),
     ({"missing": True}, "inventory"),
@@ -56,6 +66,21 @@ def test_verified_zip_extracts_only_to_new_directory(verifier, tmp_path):
     ({"extra": "prod.keys"}, "Personal game data"),
     ({"extra": "PROD.KEYS.bak"}, "Personal game data"),
     ({"extra": "keys.dat"}, "Personal game data"),
+    ({"extra": "game.3ds"}, "Personal game data"),
+    ({"extra": "game.CCI.bak"}, "Personal game data"),
+    ({"extra": "game.cxi"}, "Personal game data"),
+    ({"extra": "game.n64"}, "Personal game data"),
+    ({"extra": "game.z64"}, "Personal game data"),
+    ({"extra": "game.v64"}, "Personal game data"),
+    ({"extra": "game.iso"}, "Personal game data"),
+    ({"extra": "game.gcm"}, "Personal game data"),
+    ({"extra": "game.rvz"}, "Personal game data"),
+    ({"extra": "game.wbfs"}, "Personal game data"),
+    ({"extra": "game.wud"}, "Personal game data"),
+    ({"extra": "game.wux"}, "Personal game data"),
+    ({"extra": "game.wua"}, "Personal game data"),
+    ({"extra": "game.nsp"}, "Personal game data"),
+    ({"extra": "game.xci"}, "Personal game data"),
     ({"extra": "../outside.txt"}, "Unsafe archive path"),
     ({"extra": "CON.txt"}, "Unsafe archive path"),
     ({"extra": "lisez-moi.TXT"}, "Duplicate archive path"),

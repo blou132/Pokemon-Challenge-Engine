@@ -1,5 +1,7 @@
 """Read-only discovery with synthetic data; unsupported files remain visible."""
 
+import zipfile
+
 import pytest
 
 from app.services.multiconsole_discovery import scan_rom_candidates
@@ -47,6 +49,19 @@ def test_existing_ds_identification_is_reused(tmp_path):
     assert (result.status, result.game_id, result.platform, result.revision, result.confidence) == (
         "candidate", "black", "Nintendo DS", 2, "header_only")
     assert path.read_bytes() == data
+
+
+def test_existing_ds_zip_is_inspected_without_extraction(tmp_path):
+    data = bytearray(256)
+    data[12:16] = b"IRBF"
+    archive = tmp_path / "fixture.zip"
+    with zipfile.ZipFile(archive, "w") as writer:
+        writer.writestr("nested/game.nds", data)
+    before = archive.read_bytes()
+    result, = scan_rom_candidates(tmp_path)
+    assert (result.status, result.game_id, result.platform) == ("candidate", "black", "Nintendo DS")
+    assert archive.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [archive]
 
 
 def test_scan_does_not_follow_child_links(tmp_path):

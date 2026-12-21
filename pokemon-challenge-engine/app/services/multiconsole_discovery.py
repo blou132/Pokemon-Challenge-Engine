@@ -23,6 +23,8 @@ class RomCandidate:
     revision: int | None = None
     confidence: str | None = None
     message: str | None = None
+    game_code: str | None = None
+    region: str | None = None
 
 
 def scan_rom_candidates(folder: str | Path) -> tuple[RomCandidate, ...]:
@@ -46,11 +48,13 @@ def scan_rom_candidates(folder: str | Path) -> tuple[RomCandidate, ...]:
             if suffix == ".gba":
                 candidate = identify_gba_candidate(path)
                 results.append(RomCandidate(path, "candidate", candidate.game_id, candidate.platform,
-                                            candidate.revision, candidate.confidence))
+                                            candidate.revision, candidate.confidence,
+                                            game_code=candidate.game_code, region=candidate.region))
             elif suffix in {".nds", ".zip"}:
                 candidate = inspect_library_source(path)
                 results.append(RomCandidate(path, "candidate", candidate.game_id, "Nintendo DS",
-                                            candidate.revision, "header_only"))
+                                            candidate.revision, "header_only",
+                                            game_code=candidate.game_code, region=candidate.region))
             else:
                 results.append(RomCandidate(path, "unsupported", message="Format pas encore pris en charge."))
         except (OSError, ValueError) as exc:

@@ -29,6 +29,7 @@ def test_scan_reports_candidates_and_errors_without_writes(tmp_path):
     assert (results[0].status, results[0].game_id, results[0].platform, results[0].revision) == (
         "candidate", "emerald", "Game Boy Advance", 1)
     assert results[0].confidence == "header_only"
+    assert (results[0].game_code, results[0].region) == ("BPEF", "FR")
     assert results[1].status == "invalid" and results[1].message
     assert results[2].status == "unsupported" and results[2].game_id is None
     assert {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in tmp_path.iterdir()} == before
@@ -48,6 +49,7 @@ def test_existing_ds_identification_is_reused(tmp_path):
     result, = scan_rom_candidates(tmp_path)
     assert (result.status, result.game_id, result.platform, result.revision, result.confidence) == (
         "candidate", "black", "Nintendo DS", 2, "header_only")
+    assert (result.game_code, result.region) == ("IRBF", "FR")
     assert path.read_bytes() == data
 
 

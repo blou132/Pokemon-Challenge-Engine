@@ -4,7 +4,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QHeaderView, QPushButton, QTableWidget, QTableWidgetItem, QWidget
+from PySide6.QtWidgets import QHeaderView, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QWidget
 
 from app.services.discovery_safety import local_path
 from app.services.save_manager_service import SaveManagerService
@@ -43,7 +43,17 @@ class AdventureSavesPage(QWidget):
         self.backup_summary = label("", "muted")
         backup_box.addWidget(self.backup_summary)
         self.backup_table = self._table(("Date", "Taille", "Fichier"))
+        self.backup_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.backup_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         backup_box.addWidget(self.backup_table)
+        self.mgba_backup_button = QPushButton("Créer un backup mGBA")
+        self.mgba_backup_button.clicked.connect(self._mgba_backup)
+        backup_box.addWidget(self.mgba_backup_button)
+        self.mgba_restore_button = QPushButton("Restaurer le backup sélectionné…")
+        self.mgba_restore_button.clicked.connect(self._mgba_restore)
+        backup_box.addWidget(self.mgba_restore_button)
+        self.mgba_action_status = label("", "muted")
+        backup_box.addWidget(self.mgba_action_status)
         layout.addWidget(backups)
 
         states, states_box = card("États de sauvegarde")
@@ -57,8 +67,9 @@ class AdventureSavesPage(QWidget):
         self.manage_button.setObjectName("primary")
         self.manage_button.clicked.connect(lambda: self.manage_requested.emit(self.run_id) if self.run_id else None)
         layout.addWidget(self.manage_button)
-        layout.addWidget(label("Pour gérer les sauvegardes, reprenez d'abord cette aventure dans PCE. "
-                               "Les backups et restaurations sont ensuite disponibles dans son gestionnaire de sauvegardes.", "muted"))
+        self.manage_hint = label("Pour gérer les sauvegardes, reprenez d'abord cette aventure dans PCE. "
+                                 "Les backups et restaurations sont ensuite disponibles dans son gestionnaire de sauvegardes.", "muted")
+        layout.addWidget(self.manage_hint)
         layout.addStretch()
         self._reset()
 
@@ -90,6 +101,11 @@ class AdventureSavesPage(QWidget):
         self.states_table.setRowCount(0)
         self.back_button.setEnabled(False)
         self.manage_button.setEnabled(False)
+        self.mgba_backup_button.hide()
+        self.mgba_restore_button.hide()
+        self.mgba_action_status.clear()
+        self.manage_hint.setText("Pour gérer les sauvegardes, reprenez d'abord cette aventure dans PCE. "
+                                 "Les backups et restaurations sont ensuite disponibles dans son gestionnaire de sauvegardes.")
 
     def bind_run(self, run_id):
         """Reload only this UUID; never infer paths or change the active selection."""
@@ -106,6 +122,10 @@ class AdventureSavesPage(QWidget):
         self.back_button.setEnabled(True)
         self.manage_button.setEnabled(game is not None and game.supports_melonds)
         options = run.launch_profile or {}
+        self.mgba_backup_button.setVisible(options.get("emulator_kind") == "mgba")
+        self.mgba_restore_button.setVisible(options.get("emulator_kind") == "mgba")
+        if options.get("emulator_kind") == "mgba":
+            self.manage_hint.setText("Fermez la partie avant de créer ou restaurer un backup mGBA.")
         save = self._inspect_save(run, options)
         if save is not None and options.get("backup_directory"):
             try:
@@ -121,6 +141,39 @@ class AdventureSavesPage(QWidget):
                 self.backup_summary.setText("Inventaire des backups indisponible : " + str(exc))
         self._inspect_states(run, options)
         return True
+
+    def _mgba_actions(self):
+        from app.services.mgba_context import context_for_run
+        from app.services.mgba_save_actions import MgbaSaveActions
+        run = self.manager.load(self.run_id)
+        paths, entry = context_for_run(self.manager, self.catalog, run)
+        return MgbaSaveActions(paths, entry)
+
+    def _mgba_backup(self):
+        try:
+            self._mgba_actions().backup()
+            self.bind_run(self.run_id)
+            self.mgba_action_status.setText("Backup créé.")
+        except (OSError, ValueError) as exc:
+            self.mgba_action_status.setText("Backup impossible : " + str(exc))
+
+    def _mgba_restore(self):
+        row = self.backup_table.currentRow()
+        item = self.backup_table.item(row, 2) if row >= 0 else None
+        if item is None:
+            self.mgba_action_status.setText("Sélectionnez un backup à restaurer.")
+            return
+        if QMessageBox.question(self, "Restaurer la sauvegarde", "Restaurer ce backup ? Une copie de sécurité "
+                                "de la sauvegarde actuelle sera créée. Fermez d'abord la partie.",
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self._mgba_actions().restore(item.text(), confirmed=True)
+            self.bind_run(self.run_id)
+            self.mgba_action_status.setText("Backup restauré ; copie de sécurité créée.")
+        except (OSError, ValueError) as exc:
+            self.mgba_action_status.setText("Restauration impossible : " + str(exc))
 
     def _inspect_save(self, run, options):
         source = run.save_path or options.get("save_path")

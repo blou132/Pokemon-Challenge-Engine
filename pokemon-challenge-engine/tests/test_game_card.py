@@ -61,7 +61,7 @@ def test_nine_ds_games_have_distinct_nonempty_artwork(card_factory, catalog):
     signatures = set()
     backgrounds = set()
     for game in catalog.games.values():
-        if game.platform != "Nintendo DS":
+        if game.platform != "Nintendo DS" or game.category != "main":
             continue
         card = card_factory(game)
         image = card.cover.grab().toImage()

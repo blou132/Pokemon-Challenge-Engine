@@ -20,6 +20,25 @@ def test_backup_and_restore_preserve_safety_copy(prepared):
     assert (paths.backups / safety.filename).read_bytes() == b"second synthetic save"
 
 
+def test_mgba_backups_do_not_prune_previous_copies(prepared):
+    from app.services.save_manager_service import SaveManagerService
+
+    paths, component, entry = prepared
+    save = paths.saves / (entry.game_id + ".sav")
+    save.write_bytes(b"synthetic save")
+    actions = MgbaSaveActions(paths, entry, running_probe=lambda _: False)
+    records = [actions.backup() for _ in range(12)]
+    actions.restore(records[0].filename, confirmed=True)
+    process = FakeProcess()
+    session = MgbaSession(paths, component, entry, windows=FakeWindows(),
+                          spawn=lambda _: process, running_probe=lambda _: False)
+    session.start()
+    process.code = 0
+    session.finish()
+    assert len(SaveManagerService(paths.backups).list_backups(entry.game_id)) == 14
+    assert all((paths.backups / record.filename).is_file() for record in records)
+
+
 def test_restoration_refuses_active_or_unconfirmed_session(prepared):
     paths, component, entry = prepared
     save = paths.saves / (entry.game_id + ".sav")

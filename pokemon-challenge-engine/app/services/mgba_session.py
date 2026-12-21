@@ -241,7 +241,8 @@ class MgbaSession:
             save = self.paths.saves / (self.entry.game_id + ".sav")
             if save.is_file():
                 try:
-                    backup = SaveManagerService(self.paths.backups).backup(save, self.entry.game_id, reason="close")
+                    backup = SaveManagerService(self.paths.backups).backup(save, self.entry.game_id,
+                                                                         retention=None, reason="close")
                 except (OSError, ValueError) as exc:
                     error = str(exc)
             self.result = MgbaSessionResult(self.process.poll(), backup, error, self.progress_error)

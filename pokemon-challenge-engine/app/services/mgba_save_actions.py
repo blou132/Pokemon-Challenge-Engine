@@ -30,7 +30,7 @@ class MgbaSaveActions:
     def backup(self):
         with self._exclusive():
             return SaveManagerService(self.paths.backups).backup(
-                self.paths.saves / (self.entry.game_id + ".sav"), self.entry.game_id, reason="manual")
+                self.paths.saves / (self.entry.game_id + ".sav"), self.entry.game_id, retention=None, reason="manual")
 
     def restore(self, filename, *, confirmed=False):
         if confirmed is not True:
@@ -40,4 +40,5 @@ class MgbaSaveActions:
             manager = SaveManagerService(self.paths.backups)
             if filename not in {record.filename for record in manager.list_backups_for_save(save, self.entry.game_id)}:
                 raise ValueError("Ce backup n'appartient pas à cette aventure.")
-            return manager.restore(filename, save, self.entry.game_id, confirmed=True, emulator_running=False)
+            return manager.restore(filename, save, self.entry.game_id, confirmed=True, emulator_running=False,
+                                   retention=None)

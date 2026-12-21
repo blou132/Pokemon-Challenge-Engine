@@ -244,10 +244,10 @@ class SaveManagerService:
             raise SaveManagerError("Sauvegarde modifiée pendant la copie ; aucun backup n'a été publié.")
         return size, digest.hexdigest()
 
-    def backup(self, save_path: str | Path, game_id: str, retention: int = 10,
+    def backup(self, save_path: str | Path, game_id: str, retention: int | None = 10,
                reason: str = "manual") -> BackupRecord:
         _game(game_id)
-        if type(retention) is not int or not 1 <= retention <= 10000:
+        if retention is not None and (type(retention) is not int or not 1 <= retention <= 10000):
             raise SaveManagerError("La rétention doit être comprise entre 1 et 10 000 backups par jeu.")
         if reason not in BACKUP_REASONS:
             raise SaveManagerError("Motif de backup invalide.")
@@ -259,7 +259,7 @@ class SaveManagerService:
         with self._locked():
             return self._backup_locked(source, game_id, retention, reason)
 
-    def _backup_locked(self, source: Path, game_id: str, retention: int, reason: str) -> BackupRecord:
+    def _backup_locked(self, source: Path, game_id: str, retention: int | None, reason: str) -> BackupRecord:
         records = self._load()  # Un manifeste corrompu bloque toute écriture.
         temporary: Path | None = None
         published: Path | None = None
@@ -293,7 +293,8 @@ class SaveManagerService:
             records.append(record)
             self._write(records)
             recorded = True
-            self._retain(records, game_id, retention)
+            if retention is not None:
+                self._retain(records, game_id, retention)
             return record
         finally:
             if temporary is not None:
@@ -318,14 +319,14 @@ class SaveManagerService:
             self._write([record for record in records if record not in candidates])
 
     def restore(self, filename: str, target_path: str | Path, game_id: str, *, confirmed: bool = False,
-                emulator_running: bool = False, retention: int = 10) -> BackupRecord:
+                emulator_running: bool = False, retention: int | None = 10) -> BackupRecord:
         """Action explicite uniquement ; une copie de l'original précède son remplacement."""
         _game(game_id)
         if confirmed is not True:
             raise SaveManagerError("La restauration exige une confirmation explicite.")
         if emulator_running is not False:
             raise SaveManagerError("Fermez l’émulateur avant de restaurer une sauvegarde.")
-        if type(retention) is not int or not 1 <= retention <= 10000:
+        if retention is not None and (type(retention) is not int or not 1 <= retention <= 10000):
             raise SaveManagerError("Rétention invalide.")
         target = _path(target_path)
         if target.suffix.lower() not in {".dsv", ".sav"} or target.is_relative_to(self.root) or not target.is_file():

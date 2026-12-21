@@ -244,6 +244,25 @@ def test_source_changed_during_copy_leaves_no_master(tmp_path, service, monkeypa
     assert not tuple(service.root.rglob(".import-*.tmp"))
 
 
+def test_source_changed_during_copy_with_unchanged_metadata_is_rejected(tmp_path, service, monkeypatch):
+    source = rom(tmp_path)
+    original = library._read_rom
+    signature = library.file_signature(source)
+
+    def mutate_after_read(reader, size, writer=None):
+        result = original(reader, size, writer)
+        if writer is not None:
+            source.write_bytes(rom_bytes(marker=42))
+        return result
+
+    monkeypatch.setattr(library, "file_signature", lambda _path: signature)
+    monkeypatch.setattr(library, "_read_rom", mutate_after_read)
+    with pytest.raises(ValueError, match="pendant la copie"):
+        service.import_source(source)
+    assert not service.manifest_path.exists()
+    assert not tuple(service.root.rglob("*.nds"))
+
+
 def test_corrupt_master_is_refused_and_never_repaired_by_reimport(tmp_path, service):
     source = rom(tmp_path)
     entry = service.import_source(source).entry

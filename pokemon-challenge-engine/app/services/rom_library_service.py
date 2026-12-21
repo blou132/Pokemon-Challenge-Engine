@@ -383,6 +383,15 @@ class RomLibraryService:
                         (source.game_id, source.game_code, source.generation, source.region, source.revision),
                         source.archive_member) or before != file_signature(source.source_path):
                     raise ValueError("La source a changé pendant la copie : import refusé.")
+                # Windows peut différer la mise à jour des horodatages tant qu'un
+                # autre handle est ouvert : les métadonnées seules ne prouvent
+                # donc pas que la source est restée identique après la lecture.
+                try:
+                    confirmed = inspect_library_source(source.source_path)
+                except (OSError, ValueError) as exc:
+                    raise ValueError("La source a changé pendant la copie : import refusé.") from exc
+                if confirmed != source:
+                    raise ValueError("La source a changé pendant la copie : import refusé.")
                 # link() publishes the completed bytes atomically and refuses an
                 # existing destination on Windows and POSIX. No replace operation
                 # ever targets a ROM. Removing our temporary name leaves the sole

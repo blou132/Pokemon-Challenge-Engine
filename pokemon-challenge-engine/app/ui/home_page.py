@@ -36,7 +36,7 @@ class HomePage(QWidget):
         layout.addWidget(grid)
         self.model_count = label("", "muted")
         layout.addWidget(self.model_count)
-        self.library_summary = label("Retrouvez les neuf jeux Nintendo DS dans Mes parties.", "muted")
+        self.library_summary = label("Explorez les jeux par génération dans Mes parties ; les consoles supplémentaires sont en préparation.", "muted")
         layout.addWidget(self.library_summary)
         layout.addWidget(label("Gen IV : aventures classiques. Gen V : parties classiques et challenges selon la compatibilité du jeu.", "muted"))
         layout.addStretch()

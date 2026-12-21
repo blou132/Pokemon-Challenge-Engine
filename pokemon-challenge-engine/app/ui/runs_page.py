@@ -7,6 +7,7 @@ from PySide6.QtCore import QSignalBlocker, QTimer, Signal
 from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
 
 from app.core.manual_rule_event import capture_records
+from app.services.emulator_registry import emulator_for_platform
 from app.ui.run_dialogs import (
     RunDetailsDialog, STATUS_LABELS, active_deaths, badges_text, display_date,
     display_duration, rule_names, zone_name,
@@ -58,8 +59,10 @@ class RunCard(QWidget):
         actions = QHBoxLayout()
         self.resume_button = QPushButton("Jouer")
         self.resume_button.setObjectName("primary")
-        self.resume_button.setEnabled(run.status in ("preparing", "active"))
+        supported = game is not None and game.supports_melonds
+        self.resume_button.setEnabled(supported and run.status in ("preparing", "active"))
         self.resume_button.setToolTip("Reprend cette partie et vérifie son environnement de jeu." if self.resume_button.isEnabled()
+                                      else "Intégration non disponible pour ce jeu." if not supported
                                       else "Modifiez d'abord le statut dans Détails pour reprendre cette partie.")
         self.resume_button.clicked.connect(lambda: self.resume_requested.emit(self.run_id))
         self.details_button = QPushButton("Détails")
@@ -96,7 +99,7 @@ class RunsPage(QWidget):
         self.catalog, self.manager = catalog, manager
         self.runs, self.cards, self.visible_run_ids = [], [], []
         self.active_run_id = self.highlighted_run_id = self.selected_game_id = None
-        self.game_cards, self.legacy_cards, self.generation_grids = {}, {}, {}
+        self.game_cards, self.planned_cards, self.legacy_cards, self.generation_grids = {}, {}, {}, {}
         self._dialogs, self._game_states = {}, {}
         self._detection_busy = False
         self._highlight_scroll = QTimer(self)
@@ -108,18 +111,26 @@ class RunsPage(QWidget):
         outer.addWidget(self.stack)
         self.library_page = QWidget()
         library = page_layout(self.library_page, "Mes parties", "Choisissez un jeu pour retrouver ses aventures et ses sauvegardes.")
-        for generation, caption in ((4, "Génération IV"), (5, "Génération V")):
-            library.addWidget(label(caption, "sectionTitle"))
-            library.addWidget(label("Aventures classiques · Sinnoh et Johto" if generation == 4 else "Aventures classiques et challenges · Unys", "muted"))
+        for generation, numeral in enumerate(("I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"), 1):
+            library.addWidget(label(f"Génération {numeral}", "sectionTitle"))
             grid = ResponsiveGrid(card_width=230, maximum_columns=4)
             self.generation_grids[generation] = grid
             for game in catalog.games.values():
-                if game.generation == generation and game.supports_melonds:
+                if game.generation == generation and game.category == "main":
                     tile = GameCard(game)
                     tile.clicked.connect(lambda checked=False, game_id=game.id: self.open_game(game_id))
                     grid.add_card(tile)
-                    self.game_cards[game.id] = tile
+                    (self.game_cards if game.supports_melonds else self.planned_cards)[game.id] = tile
             library.addWidget(grid)
+        library.addWidget(label("Jeux dérivés", "sectionTitle"))
+        spin_grid = ResponsiveGrid(card_width=230, maximum_columns=4)
+        for game in catalog.games.values():
+            if game.category == "spin_off":
+                tile = GameCard(game)
+                tile.clicked.connect(lambda checked=False, game_id=game.id: self.open_game(game_id))
+                spin_grid.add_card(tile)
+                self.planned_cards[game.id] = tile
+        library.addWidget(spin_grid)
         self.legacy_heading = label("Autres jeux déjà enregistrés", "sectionTitle")
         library.addWidget(self.legacy_heading)
         self.legacy_grid = ResponsiveGrid()
@@ -187,7 +198,7 @@ class RunsPage(QWidget):
         self.refresh()
 
     def open_game(self, game_id):
-        if game_id not in self.game_cards and not any(run.game_id == game_id for run in self.runs):
+        if game_id not in self.game_cards and game_id not in self.planned_cards and not any(run.game_id == game_id for run in self.runs):
             return False
         if self.selected_game_id != game_id:
             self._reset_filters()
@@ -223,12 +234,22 @@ class RunsPage(QWidget):
         self._update_tiles()
 
     def _update_tiles(self):
-        for game_id, tile in (self.game_cards | self.legacy_cards).items():
+        for game_id, tile in (self.game_cards | self.planned_cards | self.legacy_cards).items():
             runs = [run for run in self.runs if run.game_id == game_id]
             archived = sum(run.status == "archived" for run in runs)
             status = self._game_states.get(game_id, {}).get("status")
             state = ("Dans votre bibliothèque" if status == "ready" else "À importer pour créer une partie" if status == "not_found" else "Bibliothèque à vérifier")
-            tile.set_summary(len(runs) - archived, state if game_id in self.game_cards else "Aventures conservées", archived)
+            if game_id in self.planned_cards:
+                game = self.catalog.games[game_id]
+                try:
+                    emulator_name = emulator_for_platform(game.platform).name
+                except ValueError:
+                    emulator_name = game.platform
+                availability = "Sortie prévue en 2027" if game.release_state == "announced" else "Intégration non disponible"
+                state = f"{emulator_name} · {availability}"
+            elif game_id in self.legacy_cards:
+                state = "Aventures conservées"
+            tile.set_summary(len(runs) - archived, state, archived)
 
     def set_active_run(self, run_id):
         self.active_run_id = run_id
@@ -286,7 +307,7 @@ class RunsPage(QWidget):
                 widget.setText("\n".join(warnings))
                 widget.setVisible(bool(warnings))
             for run in self.runs:
-                if run.game_id not in self.game_cards and run.game_id not in self.legacy_cards:
+                if run.game_id not in self.game_cards and run.game_id not in self.planned_cards and run.game_id not in self.legacy_cards:
                     game = self.catalog.games.get(run.game_id) or SimpleNamespace(id=run.game_id, name=run.game_id, generation=run.generation)
                     tile = GameCard(game)
                     tile.clicked.connect(lambda checked=False, game_id=run.game_id: self.open_game(game_id))
@@ -294,7 +315,7 @@ class RunsPage(QWidget):
                     self.legacy_grid.add_card(tile)
             for game_id, tile in self.legacy_cards.items():
                 tile.setVisible(any(run.game_id == game_id for run in self.runs))
-            has_legacy = any(run.game_id not in self.game_cards for run in self.runs)
+            has_legacy = any(run.game_id not in self.game_cards and run.game_id not in self.planned_cards for run in self.runs)
             self.legacy_heading.setVisible(has_legacy)
             self.legacy_grid.setVisible(has_legacy)
         except (OSError, ValueError) as exc:
@@ -343,8 +364,15 @@ class RunsPage(QWidget):
         total = sum(run.game_id == self.selected_game_id for run in self.runs)
         visible_suffix, total_suffix = "s" if len(runs) != 1 else "", "s" if total != 1 else ""
         self.summary.setText(f"{len(runs)} partie{visible_suffix} affichée{visible_suffix} · {total} enregistrée{total_suffix}")
-        self.empty_label.setText("Aucune partie pour ce jeu. Cliquez sur Nouvelle partie pour commencer une aventure."
-                                 if not total and self.selected_game_id in self.game_cards else "Aucune partie ne correspond à ces filtres.")
+        game = self.catalog.games.get(self.selected_game_id)
+        if not total and self.selected_game_id in self.planned_cards:
+            message = ("Sortie prévue en 2027. Intégration non disponible." if game.release_state == "announced"
+                       else "Intégration non disponible pour ce jeu. Aucune partie ne peut encore être créée.")
+        elif not total and self.selected_game_id in self.game_cards:
+            message = "Aucune partie pour ce jeu. Cliquez sur Nouvelle partie pour commencer une aventure."
+        else:
+            message = "Aucune partie ne correspond à ces filtres."
+        self.empty_label.setText(message)
         self.empty_label.setVisible(not runs)
         for run in runs:
             widget = RunCard(run, self.catalog, active=run.run_id == self.active_run_id,

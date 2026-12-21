@@ -16,6 +16,8 @@ class Game:
     game_code: str | None = None
     region: str | None = None
     revision: int | None = None
+    category: str = "main"
+    release_state: str = "released"
 
     @property
     def supports_melonds(self) -> bool:

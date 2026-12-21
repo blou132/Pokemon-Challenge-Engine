@@ -95,7 +95,8 @@ class Catalog:
         identity_fields = {"game_code", "region", "revision"}
         for row in _read_list(data_dir / "games.json"):
             # Les catalogues V0.1 n'indiquaient pas encore d'identité de ROM.
-            _fields(row, game_fields | (identity_fields if identity_fields & row.keys() else set()), "Jeu")
+            optional_fields = {key for key in ("category", "release_state") if key in row}
+            _fields(row, game_fields | optional_fields | (identity_fields if identity_fields & row.keys() else set()), "Jeu")
             _identifier(row["id"], "Identifiant de jeu")
             for key in ("name", "platform"):
                 _text(row[key], f"Jeu {row['id']}.{key}")
@@ -105,6 +106,12 @@ class Catalog:
                 raise ValueError(f"Jeu {row['id']} : les compatibilités doivent être des booléens.")
             if row["status"] not in ("supported", "classic_only", "planned"):
                 raise ValueError(f"Jeu {row['id']} : statut inconnu.")
+            if row.get("category", "main") not in ("main", "spin_off"):
+                raise ValueError(f"Jeu {row['id']} : catégorie inconnue.")
+            if row.get("release_state", "released") not in ("released", "announced"):
+                raise ValueError(f"Jeu {row['id']} : état de sortie inconnu.")
+            if row.get("release_state") == "announced" and row["status"] != "planned":
+                raise ValueError(f"Jeu {row['id']} : un jeu annoncé ne peut pas être jouable.")
             if row["status"] == "classic_only" and (row["generation"] != 4 or
                     row["platform"] != "Nintendo DS" or row["supports_monotype"] or row["supports_desmume"]):
                 raise ValueError(f"Jeu {row['id']} : le mode classique Gen IV exige melonDS sans transformation.")

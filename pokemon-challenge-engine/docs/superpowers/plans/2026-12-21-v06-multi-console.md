@@ -10,8 +10,8 @@
 
 - [x] Synchroniser les commits V0.5 et créer la branche dédiée.
 - [ ] Recenser les versions officielles, leurs licences et la provenance des binaires ; traiter Eden NX2 comme projet expérimental distinct.
-- [ ] Définir un registre validé des consoles, fournisseurs, capacités et états de validation ; tests sans exécution d'émulateur.
-- [ ] Étendre le catalogue principal et les dérivés avec identification des sorties futures et de l'indisponibilité effective.
+- [x] Définir un registre des consoles et fournisseurs, avec état d'intégration ; tests sans exécution d'émulateur.
+- [x] Étendre le catalogue principal et les dérivés représentatifs avec identification des sorties futures et de l'indisponibilité effective. La version Verte japonaise est incluse en plus des 40 titres, ainsi que l'édition Switch 2 de Z-A.
 - [ ] Généraliser l'identification et l'import sécurisé des formats non chiffrés sans altérer la bibliothèque actuelle ; refuser les formats non identifiés.
 - [ ] Définir les interfaces des adaptateurs et la sélection automatique, avec isolation des fichiers et erreurs explicites.
 - [ ] Intégrer et vérifier chaque fournisseur, sa distribution, son affichage intégré, ses entrées et les sauvegardes ; ne pas assimiler un téléchargement à une intégration fonctionnelle.

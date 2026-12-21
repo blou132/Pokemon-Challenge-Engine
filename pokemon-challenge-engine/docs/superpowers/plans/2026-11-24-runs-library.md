@@ -25,10 +25,27 @@ Ne pas reconstruire avant que les fichiers sources soient figés.
   L'archivage a été corrigé après la revue.
 - [x] Corriger la détection d'une source modifiée pendant l'import malgré des
   métadonnées inchangées ; test de non-régression et tests ciblés réussis.
-- [ ] Commit, construire un nouveau ZIP de développement, vérifier inventaires,
-  sources et self-test isolé, comparer la conservation des 19 fichiers protégés.
-- [ ] Documenter commits, fichiers, tests et état de Smart App Control ; conserver
-  la branche locale sans publication automatique.
+- [x] Commits locaux, ZIP de développement, inventaires et sources vérifiés ;
+  comparaison des 19 fichiers protégés après construction.
+- [x] Documenter commits, tests et état de Smart App Control ; conserver la
+  branche locale sans publication automatique.
+- [ ] Exécuter le self-test du paquet et valider melonDS avec Smart App Control
+  actif, après résolution de la signature et retour à un environnement approprié.
+
+## État du 21 décembre 2026
+
+Le ZIP de développement non signé a été construit depuis le commit `f15da21`
+et vérifié statiquement après extraction : 1 184 fichiers et 196 fichiers source,
+aucune ROM ni sauvegarde personnelle détectée. SHA-256 du ZIP :
+`ad2f88ef6656c34ecad27b1c604d1c56f62b39364d7433bc1072aaa03495cbde`.
+Le contrôle Authenticode indique `NotSigned` pour PCE et melonDS. Aucun exécutable
+du paquet, jeu ou émulateur n'a été lancé pendant cette vérification.
+
+Le contrôle en lecture seule des neuf archives, neuf maîtresses et du manifeste
+correspond à la référence. La valeur Windows `VerifiedAndReputablePolicyState`
+était `1` le 24 novembre et `0` le 21 décembre ; selon Microsoft, `0` indique
+l'état désactivé. Aucun réglage de sécurité n'a été modifié dans ce travail.
+Le lancement sous Smart App Control actif reste à valider après signature reconnue.
 
 ## Points de revue
 

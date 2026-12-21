@@ -51,6 +51,8 @@ def test_verified_zip_extracts_only_to_new_directory(verifier, tmp_path):
     ({"missing": True}, "inventory"),
     ({"extra": "unlisted.txt"}, "inventory"),
     ({"extra": "game.sav.bak"}, "Personal game data"),
+    ({"extra": "game.ss0"}, "Personal game data"),
+    ({"extra": "game.SS9.backup"}, "Personal game data"),
     ({"extra": "../outside.txt"}, "Unsafe archive path"),
     ({"extra": "CON.txt"}, "Unsafe archive path"),
     ({"extra": "lisez-moi.TXT"}, "Duplicate archive path"),

@@ -13,7 +13,7 @@ PROBES = (
     ".venv/test.txt", "nested/.venv/test.txt", "__pycache__/module.pyc",
     "nested/__pycache__/module.pyc", "game.nds", "nested/game.NDS",
     "game.nds.zip", "game.gba", "game.sav", "game.SAV", "game.dsv",
-    "game.dsv.bak", "game.ds0", "config.json", "nested/config.json",
+    "game.dsv.bak", "game.ds0", "game.ss0", "game.SS9.backup", "config.json", "nested/config.json",
     "logs/app.log", "nested/logs/app.log", ".env", "nested/.env.production",
     "secrets.json", "nested/credentials.json", "private.pem",
     "diagnostic.log", "nested/debug.log.1", "settings.local.toml", "desmume.ini",

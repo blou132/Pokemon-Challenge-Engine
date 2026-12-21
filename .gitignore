@@ -54,6 +54,8 @@ savestates/
 *.[dD][sS][tT]
 *.[dD][sS][0-9]
 *.[mM][lL][0-9]
+*.[sS][sS][0-9]
+*.[sS][sS][0-9].*
 *.[dD][uU][cC]
 *.[sS][rR][mM]
 *.state*

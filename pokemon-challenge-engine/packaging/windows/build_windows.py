@@ -22,7 +22,7 @@ def forbidden_distribution_path(path: Path) -> bool:
     """Recognize personal data even when a save has a backup suffix."""
     name = path.name.lower()
     return (
-        bool(re.search(r"\.(?:nds|gba|gbc?|sav|dsv|dst|rom|srm|duc|ml[0-9]|ds[0-9]|state[0-9]*)(?:\.|$)", name))
+        bool(re.search(r"\.(?:nds|gba|gbc?|sav|dsv|dst|rom|srm|duc|ml[0-9]|ds[0-9]|ss[0-9]|state[0-9]*)(?:\.|$)", name))
         or path.suffix.lower() == ".bin"
         or name in {"config.json", "run.json", "progress.json", "setup.local.json", "library.json",
                     "melonds.toml", "melonds.ini", "desmume.ini", ".env"}

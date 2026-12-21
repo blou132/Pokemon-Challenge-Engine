@@ -152,3 +152,39 @@ def test_directory_import_reports_each_gba_and_leaves_other_formats_alone(tmp_pa
     assert (sources / "existing.nds").read_bytes() == b"unchanged"
     again = library.import_gba_directory(sources)
     assert again[1].result.imported is False
+
+
+def test_game_boy_masters_coexist_with_gba_without_changing_ds_manifest(tmp_path):
+    from test_gb_identification import gb_fixture
+    root = tmp_path / "library"
+    root.mkdir()
+    manifest = root / "library.json"
+    manifest.write_text("existing DS manifest", encoding="utf-8")
+    source = tmp_path / "gold.gbc"
+    data = gb_fixture(b"POKEMON_GLD", code=b"AAUE", color=0x80, revision=1)
+    source.write_bytes(data)
+    library = MultiConsoleLibrary(root)
+    entry = library.import_gb(source).entry
+    assert (entry.game_id, entry.platform, entry.revision) == ("gold", "Game Boy Color", 1)
+    assert library.verified_master(entry).read_bytes() == data
+    assert library.master_path(entry).suffix == ".gbc"
+    assert library.import_gb(source).imported is False
+    assert library.list_entries() == (entry,)
+    assert source.read_bytes() == data
+    assert manifest.read_text(encoding="utf-8") == "existing DS manifest"
+
+
+def test_directory_import_collects_all_mgba_formats(tmp_path):
+    from test_gb_identification import gb_fixture
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    (sources / "red.gb").write_bytes(gb_fixture(b"POKEMON RED"))
+    (sources / "crystal.gbc").write_bytes(gb_fixture(b"PM_CRYSTAL", code=b"BYTE", color=0xc0))
+    (sources / "emerald.gba").write_bytes(cartridge())
+    (sources / "ds.nds").write_bytes(b"not touched")
+    library = MultiConsoleLibrary(tmp_path / "library")
+    results = library.import_mgba_directory(sources)
+    assert all(item.error is None and item.result.imported for item in results)
+    assert {item.result.entry.game_id for item in results} == {"red", "crystal", "emerald"}
+    assert len(library.list_entries()) == 3
+    assert (sources / "ds.nds").read_bytes() == b"not touched"

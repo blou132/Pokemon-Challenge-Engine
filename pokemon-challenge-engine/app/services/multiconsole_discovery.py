@@ -6,6 +6,7 @@ from pathlib import Path
 
 from app.services.discovery_safety import local_path
 from app.services.gba_identification import identify_gba_candidate
+from app.services.gb_identification import identify_gb_candidate
 from app.services.rom_library_service import inspect_library_source
 
 
@@ -45,8 +46,8 @@ def scan_rom_candidates(folder: str | Path) -> tuple[RomCandidate, ...]:
         try:
             local_path(path)
             suffix = path.suffix.casefold()
-            if suffix == ".gba":
-                candidate = identify_gba_candidate(path)
+            if suffix in {".gb", ".gbc", ".gba"}:
+                candidate = identify_gba_candidate(path) if suffix == ".gba" else identify_gb_candidate(path)
                 results.append(RomCandidate(path, "candidate", candidate.game_id, candidate.platform,
                                             candidate.revision, candidate.confidence,
                                             game_code=candidate.game_code, region=candidate.region))

@@ -16,6 +16,7 @@ import tempfile
 from app.services.config_service import _invalid_constant, _strict_pairs
 from app.services.discovery_safety import file_hash, file_signature, local_path
 from app.services.gba_identification import identify_gba_candidate
+from app.services.gb_identification import GB_TITLES, GBC_TITLES, REGIONS as GB_REGIONS, identify_gb_candidate
 from app.services.rom_library_service import RomLibraryService, default_library_root
 
 
@@ -51,13 +52,21 @@ class DirectoryImportResult:
 
 
 def _validate(entry: MultiConsoleEntry) -> None:
-    if (not isinstance(entry.game_code, str) or not re.fullmatch(r"[A-Z0-9]{4}", entry.game_code)
-            or _PREFIXES.get(entry.game_code[:3]) != entry.game_id
-            or _REGIONS.get(entry.game_code[3]) != entry.region
-            or entry.platform != "Game Boy Advance" or entry.confidence != "header_only"
-            or type(entry.revision) is not int or not 0 <= entry.revision <= 255
-            or not isinstance(entry.sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", entry.sha256)
-            or type(entry.size) is not int or not 0xC0 <= entry.size <= 32 * 1024 * 1024):
+    if (not isinstance(entry.game_id, str) or not isinstance(entry.platform, str) or not isinstance(entry.region, str)
+            or type(entry.size) is not int or type(entry.revision) is not int or not 0 <= entry.revision <= 255
+            or not isinstance(entry.sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", entry.sha256)):
+        raise ValueError("Métadonnées de bibliothèque multi-console invalides.")
+    code = entry.game_code
+    gba = (entry.platform == "Game Boy Advance" and isinstance(code, str) and
+           re.fullmatch(r"[A-Z0-9]{4}", code) and _PREFIXES.get(code[:3]) == entry.game_id and
+           _REGIONS.get(code[3]) == entry.region and 0xC0 <= entry.size <= 32 * 1024 * 1024)
+    gb = (entry.platform == "Game Boy" and isinstance(code, str) and GB_TITLES.get(code) == entry.game_id
+          and entry.region in {"JP", "unknown"} and 32768 <= entry.size <= 8 * 1024 * 1024)
+    gbc_prefixes = {game: prefix for game, prefix in GBC_TITLES.values()}
+    gbc = (entry.platform == "Game Boy Color" and isinstance(code, str) and re.fullmatch(r"[A-Z0-9]{4}", code)
+           and gbc_prefixes.get(entry.game_id) == code[:3] and GB_REGIONS.get(code[3]) == entry.region
+           and 32768 <= entry.size <= 8 * 1024 * 1024)
+    if not (gba or gb or gbc) or entry.confidence != "header_only":
         raise ValueError("Métadonnées de bibliothèque multi-console invalides.")
 
 
@@ -76,7 +85,8 @@ class MultiConsoleLibrary:
 
     def master_path(self, entry: MultiConsoleEntry) -> Path:
         _validate(entry)
-        return local_path(self.root / "masters" / entry.game_id / (entry.sha256 + ".gba"))
+        suffix = {"Game Boy": ".gb", "Game Boy Color": ".gbc", "Game Boy Advance": ".gba"}[entry.platform]
+        return local_path(self.root / "masters" / entry.game_id / (entry.sha256 + suffix))
 
     def _record_path(self, entry: MultiConsoleEntry) -> Path:
         _validate(entry)
@@ -86,7 +96,7 @@ class MultiConsoleLibrary:
         try:
             path = _regular(self.master_path(entry))
             before = file_signature(path)
-            identity = identify_gba_candidate(path)
+            identity = identify_gba_candidate(path) if entry.platform == "Game Boy Advance" else identify_gb_candidate(path)
             digest = file_hash(path)
             if (before != file_signature(path) or before[2] != entry.size or digest != entry.sha256
                     or (identity.game_id, identity.platform, identity.game_code, identity.region, identity.revision)
@@ -136,6 +146,12 @@ class MultiConsoleLibrary:
         return self.master_path(entry)
 
     def import_gba_directory(self, folder: str | Path) -> tuple[DirectoryImportResult, ...]:
+        return self._import_directory(folder, {".gba"})
+
+    def import_mgba_directory(self, folder: str | Path) -> tuple[DirectoryImportResult, ...]:
+        return self._import_directory(folder, {".gb", ".gbc", ".gba"})
+
+    def _import_directory(self, folder: str | Path, extensions: set[str]) -> tuple[DirectoryImportResult, ...]:
         root = local_path(folder)
         if not root.is_dir():
             raise ValueError("Le dossier local de ROM sources est introuvable.")
@@ -145,22 +161,30 @@ class MultiConsoleLibrary:
                 if count >= 2048:
                     raise ValueError("Dossier source trop volumineux (2048 entrées maximum).")
                 path = Path(child.path)
-                if path.suffix.casefold() == ".gba" and not child.is_dir(follow_symlinks=False):
+                if path.suffix.casefold() in extensions and not child.is_dir(follow_symlinks=False):
                     paths.append(path)
         results = []
         for path in sorted(paths, key=lambda item: item.name.casefold()):
             try:
-                results.append(DirectoryImportResult(path, self.import_gba(path)))
+                importer = self.import_gba if path.suffix.casefold() == ".gba" else self.import_gb
+                results.append(DirectoryImportResult(path, importer(path)))
             except (OSError, ValueError) as exc:
                 results.append(DirectoryImportResult(path, error=str(exc)))
         return tuple(results)
 
     def import_gba(self, source: str | Path) -> MultiConsoleImport:
         path = _regular(local_path(source))
-        identity = identify_gba_candidate(path)
+        return self._import_candidate(path, identify_gba_candidate)
+
+    def import_gb(self, source: str | Path) -> MultiConsoleImport:
+        path = _regular(local_path(source))
+        return self._import_candidate(path, identify_gb_candidate)
+
+    def _import_candidate(self, path: Path, identify) -> MultiConsoleImport:
+        identity = identify(path)
         before = file_signature(path)
         source_hash = file_hash(path)
-        if before != file_signature(path) or identify_gba_candidate(path) != identity:
+        if before != file_signature(path) or identify(path) != identity:
             raise ValueError("Source modifiée pendant son identification.")
         entry = MultiConsoleEntry(identity.game_id, identity.platform, identity.game_code, identity.region,
                                   identity.revision, source_hash, before[2])
@@ -197,7 +221,7 @@ class MultiConsoleLibrary:
                         writer.flush()
                         os.fsync(writer.fileno())
                     if (size != entry.size or digest.hexdigest() != entry.sha256 or before != file_signature(path)
-                            or identify_gba_candidate(path) != identity or file_hash(path) != entry.sha256
+                            or identify(path) != identity or file_hash(path) != entry.sha256
                             or before != file_signature(path)):
                         raise ValueError("Source modifiée pendant la copie : import refusé.")
                     os.link(temporary, destination)

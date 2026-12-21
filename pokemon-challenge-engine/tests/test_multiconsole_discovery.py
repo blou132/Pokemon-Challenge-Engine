@@ -83,3 +83,12 @@ def test_directories_are_not_recursed(tmp_path):
     child.mkdir()
     (child / "nested.gba").write_bytes(gba_header())
     assert scan_rom_candidates(tmp_path) == ()
+
+
+def test_game_boy_candidate_is_recognized_from_its_header(tmp_path):
+    from test_gb_identification import gb_fixture
+    path = tmp_path / "game.gbc"
+    path.write_bytes(gb_fixture(b"PM_CRYSTAL", code=b"BYTE", color=0xc0, revision=1))
+    result, = scan_rom_candidates(tmp_path)
+    assert (result.status, result.game_id, result.platform, result.game_code, result.revision) == (
+        "candidate", "crystal", "Game Boy Color", "BYTE", 1)

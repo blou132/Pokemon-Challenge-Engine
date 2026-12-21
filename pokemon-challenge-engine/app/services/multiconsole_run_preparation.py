@@ -21,12 +21,20 @@ class GbaRunPaths:
 
 def prepare_gba_run(manager, run_id: str, library: MultiConsoleLibrary,
                     entry: MultiConsoleEntry) -> GbaRunPaths:
+    if entry.platform != "Game Boy Advance":
+        raise ValueError("Cette préparation attend une cartouche Game Boy Advance.")
+    return prepare_mgba_run(manager, run_id, library, entry)
+
+
+def prepare_mgba_run(manager, run_id: str, library: MultiConsoleLibrary,
+                     entry: MultiConsoleEntry) -> GbaRunPaths:
     """Prepare a new run once; incomplete or existing directories are preserved."""
     run = manager.load(run_id)
     if manager.active_id == run_id:
         raise ValueError("Arrêtez le suivi de cette partie avant sa préparation.")
-    if (run.game_id, run.generation, run.game_code, run.region, run.revision, run.rom_fingerprint) != (
-            entry.game_id, 3, entry.game_code, entry.region, entry.revision, entry.sha256):
+    generation = {"Game Boy": 1, "Game Boy Color": 2, "Game Boy Advance": 3}.get(entry.platform)
+    if generation is None or (run.game_id, run.generation, run.game_code, run.region, run.revision, run.rom_fingerprint) != (
+            entry.game_id, generation, entry.game_code, entry.region, entry.revision, entry.sha256):
         raise ValueError("La partie ne correspond pas à cette ROM maîtresse.")
     snapshot = run.rules_snapshot
     if (snapshot.get("mode") != "normal" or snapshot.get("active_rules") or snapshot.get("monotype") is not None
@@ -50,7 +58,7 @@ def prepare_gba_run(manager, run_id: str, library: MultiConsoleLibrary,
     backups = local_path(root / "backups")
     for folder in (game, saves, states, backups):
         folder.mkdir()
-    rom = local_path(game / (entry.game_id + ".gba"))
+    rom = local_path(game / (entry.game_id + master.suffix))
     if _copy(master, rom) != entry.sha256:
         raise ValueError("La copie ne correspond pas à la ROM maîtresse.")
     library.verified_master(entry)

@@ -116,3 +116,24 @@ def test_recorded_progress_cannot_be_treated_as_new_adventure(tmp_path):
         prepare_gba_run(manager, run.run_id, library, entry)
     assert manager.load(run.run_id).badges == 1
     assert not (manager._directory(run.run_id) / "play-mgba").exists()
+
+
+@pytest.mark.parametrize("title,code,color,generation,extension", [
+    (b"POKEMON RED", b"", 0, 1, ".gb"),
+    (b"PM_CRYSTAL", b"BYTE", 0xc0, 2, ".gbc"),
+])
+def test_game_boy_adventure_has_private_rom_and_saves(tmp_path, title, code, color, generation, extension):
+    from app.services.multiconsole_run_preparation import prepare_mgba_run
+    from test_gb_identification import gb_fixture
+    source = tmp_path / ("source" + extension)
+    source.write_bytes(gb_fixture(title, code=code, color=color))
+    library = MultiConsoleLibrary(tmp_path / "library")
+    entry = library.import_gb(source).entry
+    manager = RunManager(tmp_path / "runs")
+    run = manager.create("Test", entry.game_id, generation=generation, game_code=entry.game_code,
+                         region=entry.region, revision=entry.revision, rom_fingerprint=entry.sha256)
+    paths = prepare_mgba_run(manager, run.run_id, library, entry)
+    assert paths.rom.suffix == extension
+    assert paths.rom.read_bytes() == source.read_bytes()
+    assert paths.rom.stat().st_ino != library.master_path(entry).stat().st_ino
+    assert paths.saves.is_dir() and paths.states.is_dir() and paths.backups.is_dir()

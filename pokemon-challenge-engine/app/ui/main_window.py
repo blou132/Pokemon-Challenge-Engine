@@ -479,7 +479,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Bibliothèque Azahar à vérifier : " + str(exc))
 
     def _resume_azahar(self, run):
-        from app.services.azahar_runtime import find_installation, prepare_azahar_runtime, validate_azahar_data_path
+        from app.services.azahar_runtime import find_installation, prepare_azahar_runtime
         from app.services.external_game_context import context_for_azahar
         from app.services.native_emulator_session import NativeEmulatorSession, OwnedQtWindow
         from app.services.azahar_save_backup import backup_azahar_save
@@ -487,7 +487,6 @@ class MainWindow(QMainWindow):
         from app.ui.mgba_workspace import MgbaWorkspace
         try:
             paths, entry = context_for_azahar(self.runs, self.catalog, run)
-            validate_azahar_data_path(paths.user_data)
             component = find_installation(self.base_dir)
             if component is None:
                 raise ValueError("Le composant Azahar est indisponible.")

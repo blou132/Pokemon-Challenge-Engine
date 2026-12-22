@@ -25,6 +25,22 @@ def test_backup_contains_only_matching_save_and_keeps_source(tmp_path):
     assert backup_azahar_save(paths, SimpleNamespace(game_id="x")) != result
 
 
+def test_backup_reads_verified_short_user_alias_for_long_path(tmp_path, monkeypatch):
+    from app.services import azahar_runtime
+    from app.services.azahar_save_backup import backup_azahar_save
+    user, backups = tmp_path / "user", tmp_path / "backups"
+    backups.mkdir()
+    data = user / "sdmc" / "Nintendo 3DS" / ("0" * 32) / ("0" * 32) / "title" / "00040000" / "00055d00" / "data"
+    (data / "00000001").mkdir(parents=True)
+    (data / "00000001" / "main").write_bytes(b"my save")
+    long_user = tmp_path / ("a" * 120) / "user"
+    monkeypatch.setattr(azahar_runtime, "_windows_short_path", lambda _: user)
+    monkeypatch.setattr(azahar_runtime.os.path, "samefile", lambda a, b: True)
+    result = backup_azahar_save(SimpleNamespace(user_data=long_user, backups=backups), SimpleNamespace(game_id="x"))
+    with zipfile.ZipFile(result) as archive:
+        assert archive.read("00000001/main") == b"my save"
+
+
 def test_missing_save_is_not_reported_as_backup(tmp_path):
     from app.services.azahar_save_backup import backup_azahar_save
     user, backups = tmp_path / "user", tmp_path / "backups"

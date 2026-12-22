@@ -127,7 +127,7 @@ class EmulatorWindowManager:
             if not actual:
                 # An inaccessible matching process cannot certify a safe INI write.
                 raise OSError("Impossible de confirmer l'arrêt de cet émulateur.")
-            if os.path.normcase(actual) == expected:
+            if os.path.normcase(str(Path(actual).resolve())) == expected:
                 return True
         return False
 

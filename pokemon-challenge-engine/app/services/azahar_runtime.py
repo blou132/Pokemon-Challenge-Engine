@@ -1,6 +1,7 @@
 """Prepare the pinned Azahar component in a single private adventure."""
 
 from dataclasses import dataclass
+import ctypes
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -17,6 +18,7 @@ class AzaharLaunch:
     executable: Path
     arguments: tuple[str, ...]
     working_directory: Path
+    invocation_executable: Path | None = None
 
 
 def validate_azahar_data_path(user_data):
@@ -25,6 +27,56 @@ def validate_azahar_data_path(user_data):
                / "title" / "00040000" / "00000000" / "data" / "00000001.metadata")
     if len(str(example)) >= 260:
         raise ValueError("Le chemin de sauvegarde Azahar est trop long pour Windows ; lancement suspendu.")
+
+
+def _windows_short_path(path):
+    if os.name != "nt":
+        return None
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    function = kernel.GetShortPathNameW
+    function.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32]
+    function.restype = ctypes.c_uint32
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = function(str(path), buffer, len(buffer))
+    return Path(buffer.value) if 0 < length < len(buffer) else None
+
+
+def azahar_user_data_path(user_data):
+    user_data = Path(user_data)
+    try:
+        validate_azahar_data_path(user_data)
+        return user_data
+    except ValueError:
+        pass
+    try:
+        alias = _windows_short_path(user_data)
+        if alias is None or not os.path.samefile(alias, user_data):
+            raise ValueError("Alias incorrect")
+        validate_azahar_data_path(alias)
+        return alias
+    except (OSError, ValueError) as exc:
+        raise ValueError("Le chemin de sauvegarde Azahar est trop long ou son alias est invalide.") from exc
+
+
+def azahar_invocation_path(user_data, executable):
+    """Use a verified existing Windows alias when the ordinary path is too long."""
+    user_data, executable = Path(user_data), Path(executable)
+    try:
+        validate_azahar_data_path(user_data)
+        return executable
+    except ValueError:
+        pass
+    try:
+        alias = _windows_short_path(executable)
+        if alias is None or not os.path.samefile(alias, executable):
+            raise ValueError("Alias incorrect")
+        alias_user = alias.parent / "user"
+        if not os.path.samefile(alias_user, user_data):
+            raise ValueError("Alias incorrect")
+        validate_azahar_data_path(alias_user)
+        return alias
+    except (OSError, ValueError) as exc:
+        raise ValueError("Le chemin de sauvegarde Azahar est trop long ou son alias est invalide.") from exc
 
 
 def _inventory(data):
@@ -114,4 +166,6 @@ def prepare_azahar_runtime(paths, entry, component, *, inventory=None):
             if _copy(source, target) != digest:
                 raise ValueError("Copie Azahar modifiée ; fichiers conservés.")
     _verify_files(runtime, inventory, allow_user=True)
-    return AzaharLaunch(runtime / "azahar.exe", ("-w", str(game)), runtime)
+    executable = runtime / "azahar.exe"
+    return AzaharLaunch(executable, ("-w", str(game)), runtime,
+                        azahar_invocation_path(user, executable))

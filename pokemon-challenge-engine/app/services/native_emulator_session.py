@@ -59,7 +59,7 @@ class OwnedQtWindow:
 
     def _owned(self, pid, executable):
         actual = self.manager._executable(pid)
-        return bool(actual) and os.path.normcase(os.path.abspath(actual)) == os.path.normcase(os.path.abspath(executable))
+        return bool(actual) and os.path.normcase(str(Path(actual).resolve())) == os.path.normcase(str(Path(executable).resolve()))
 
     def find(self, pid, executable):
         if not self._owned(pid, executable):
@@ -241,7 +241,14 @@ def _spawn(launch):
     startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     startup.wShowWindow = 0
     with external_dll_search():
-        return subprocess.Popen([str(launch.executable), *launch.arguments], cwd=launch.working_directory,
+        invocation = getattr(launch, "invocation_executable", None) or launch.executable
+        if invocation != launch.executable:
+            try:
+                if not os.path.samefile(invocation, launch.executable):
+                    raise ValueError("L'alias de l'exécutable ne correspond plus à l'aventure.")
+            except OSError as exc:
+                raise ValueError("L'alias de l'exécutable ne peut plus être vérifié.") from exc
+        return subprocess.Popen([str(invocation), *launch.arguments], cwd=launch.working_directory,
                                 env=child_environment(), startupinfo=startup,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 

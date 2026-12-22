@@ -38,6 +38,38 @@ def test_azahar_path_budget_includes_save_metadata():
         validate_azahar_data_path(prefix)
 
 
+def test_azahar_long_path_uses_only_an_existing_verified_short_alias(monkeypatch, tmp_path):
+    from app.services import azahar_runtime
+    long_user = tmp_path / ("a" * 120) / "emulator" / "user"
+    executable = long_user.parent / "azahar.exe"
+    short_executable = tmp_path / "SHORT" / "AZAHAR.EXE"
+    monkeypatch.setattr(azahar_runtime, "_windows_short_path", lambda _: short_executable)
+    monkeypatch.setattr(azahar_runtime.os.path, "samefile", lambda a, b: True)
+    assert azahar_runtime.azahar_invocation_path(long_user, executable) == short_executable
+
+
+def test_azahar_rejects_short_alias_that_does_not_match_adventure(monkeypatch, tmp_path):
+    from app.services import azahar_runtime
+    long_user = tmp_path / ("a" * 120) / "emulator" / "user"
+    executable = long_user.parent / "azahar.exe"
+    monkeypatch.setattr(azahar_runtime, "_windows_short_path", lambda _: tmp_path / "other" / "azahar.exe")
+    monkeypatch.setattr(azahar_runtime.os.path, "samefile", lambda a, b: False)
+    with pytest.raises(ValueError, match="chemin"):
+        azahar_runtime.azahar_invocation_path(long_user, executable)
+
+
+def test_spawn_rejects_replaced_executable_alias_before_launch(tmp_path, monkeypatch):
+    from app.services.native_emulator_session import _spawn
+    original, other = tmp_path / "expected.exe", tmp_path / "other.exe"
+    original.write_bytes(b"expected")
+    other.write_bytes(b"other")
+    monkeypatch.setattr("subprocess.Popen", lambda *a, **k: pytest.fail("unexpected launch"))
+    launch = SimpleNamespace(executable=original, invocation_executable=other,
+                             arguments=(), working_directory=tmp_path)
+    with pytest.raises(ValueError, match="alias"):
+        _spawn(launch)
+
+
 class Windows:
     def __init__(self):
         self.closed = []

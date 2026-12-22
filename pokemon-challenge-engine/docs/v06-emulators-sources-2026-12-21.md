@@ -61,3 +61,11 @@ Des essais sans jeu ont été effectués sur une copie de travail séparée, ave
 ## Vérification de régression ultérieure
 
 La suite a été exécutée en trois processus pour éviter le blocage Qt observé lors d'une exécution monolithique : 2 836 tests réussis et 7 ignorés hors `test_runs_ui.py`, puis 54 et 2 tests d'interface réussis. Les tests ignorés concernent la création de liens symboliques indisponible et les contrôles natifs melonDS sans compilateur ou sources configurés. Le détail local figure dans `runtime/v06-regression-20261222.log`. Les empreintes des neuf archives DS, des neuf maîtresses et du manifeste correspondent au relevé initial ; rapport local : `runtime/preservation-v06-post-tests-20261222.json`.
+
+## Reprise suivante : chemins Azahar et horloge mGBA
+
+Lorsque le chemin de sauvegarde Azahar dépasse la limite prudente, PCE essaie désormais un nom court Windows déjà existant, après avoir vérifié qu'il désigne le même exécutable et le même dossier utilisateur. Le lancement reste refusé si cet alias n'existe pas, n'est pas assez court ou ne correspond pas à l'aventure. Les backups utilisent aussi l'alias vérifié : sur le chemin long essayé, les API ordinaires ne voyaient pas les fichiers créés par Azahar sous leur nom long. Une aventure de validation Pokémon X a créé des données par son alias ; leur backup a été créé et relu. Après un premier arrêt forcé, un second essai laissant le jeu se charger a fermé le processus normalement ; la sauvegarde manuelle et la restauration demeurent à vérifier. Les données existantes n'ont pas été déplacées.
+
+L'examen du cœur Libretro mGBA 0.10.5 montre que la mémoire RTC Game Boy est distincte de la RAM de sauvegarde, que le chargement effectif est différé au premier cycle et que l'écriture du suffixe RTC dépend du nettoyage ou de la fermeture interne. Lire seulement la RAM et la zone RTC avant fermeture ne suffit donc pas à garantir la conservation de l'horloge. Les cartouches RTC et GBA restent sur le parcours mGBA précédent tant que leur compatibilité et leur persistance n'ont pas été démontrées ; aucune migration de sauvegarde n'a été effectuée.
+
+Les 28 maîtresses enregistrées ont été relues et vérifiées par les services de bibliothèque : 9 DS, 11 mGBA et 8 jeux externes 3DS. Le relevé reste local dans `runtime/v06-all-masters-20261222.json`.

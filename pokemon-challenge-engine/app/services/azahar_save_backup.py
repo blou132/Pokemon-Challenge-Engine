@@ -14,11 +14,12 @@ from app.services.run_isolation_service import _regular
 
 
 def backup_azahar_save(paths, entry):
+    from app.services.azahar_runtime import azahar_user_data_path
     titles = [title for title, game in TITLE_IDS.items() if game == entry.game_id]
     if len(titles) != 1:
         raise ValueError("Identité de sauvegarde 3DS non reconnue.")
     title = titles[0]
-    user, backups = local_path(paths.user_data), local_path(paths.backups)
+    user, backups = local_path(azahar_user_data_path(paths.user_data)), local_path(paths.backups)
     if not user.is_dir() or not backups.is_dir():
         raise ValueError("Dossier de sauvegarde inaccessible.")
     data = local_path(user / "sdmc" / "Nintendo 3DS" / ("0" * 32) / ("0" * 32) / "title"
@@ -31,7 +32,9 @@ def backup_azahar_save(paths, entry):
         raise ValueError("Dossier de sauvegarde 3DS incomplet ; données conservées.")
     files = []
     count = 0
-    for folder, dirs, names in os.walk(saved, followlinks=False):
+    def fail_walk(error):
+        raise error
+    for folder, dirs, names in os.walk(saved, followlinks=False, onerror=fail_walk):
         base = local_path(folder)
         count += len(dirs) + len(names)
         if count > 2048:

@@ -482,6 +482,7 @@ class MainWindow(QMainWindow):
         from app.services.azahar_runtime import find_installation, prepare_azahar_runtime, validate_azahar_data_path
         from app.services.external_game_context import context_for_azahar
         from app.services.native_emulator_session import NativeEmulatorSession, OwnedQtWindow
+        from app.services.azahar_save_backup import backup_azahar_save
         from app.services.mgba_progress import MgbaProgress
         from app.ui.mgba_workspace import MgbaWorkspace
         try:
@@ -493,7 +494,8 @@ class MainWindow(QMainWindow):
             session = NativeEmulatorSession(paths.root, lambda: prepare_azahar_runtime(paths, entry, component),
                                             windows=OwnedQtWindow("Azahar "),
                                             expected_executable=paths.root / "emulator/azahar.exe",
-                                            progress=MgbaProgress(self.runs, run.run_id, emulator_kind="azahar"))
+                                            progress=MgbaProgress(self.runs, run.run_id, emulator_kind="azahar"),
+                                            backup=lambda: backup_azahar_save(paths, entry))
             if self.mgba_workspace is not None:
                 self.pages.removeWidget(self.mgba_workspace)
                 self.mgba_workspace.deleteLater()

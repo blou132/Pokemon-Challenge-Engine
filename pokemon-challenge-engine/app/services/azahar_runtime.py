@@ -22,7 +22,7 @@ class AzaharLaunch:
 def validate_azahar_data_path(user_data):
     # Azahar 2127.1.1 uses ordinary Win32 paths for its nested SD save tree.
     example = (Path(user_data) / "sdmc" / "Nintendo 3DS" / ("0" * 32) / ("0" * 32)
-               / "title" / "00040000" / "00000000" / "data" / "00000001.sav")
+               / "title" / "00040000" / "00000000" / "data" / "00000001.metadata")
     if len(str(example)) >= 260:
         raise ValueError("Le chemin de sauvegarde Azahar est trop long pour Windows ; lancement suspendu.")
 

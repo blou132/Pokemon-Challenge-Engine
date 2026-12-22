@@ -27,6 +27,17 @@ def test_azahar_refuses_data_path_that_cannot_hold_a_save_directory():
         validate_azahar_data_path(Path("C:/" + "a" * 140 + "/user"))
 
 
+def test_azahar_path_budget_includes_save_metadata():
+    from app.services.azahar_runtime import validate_azahar_data_path
+    prefix = Path("C:/" + "a" * 124 + "/user")
+    old_example = (prefix / "sdmc" / "Nintendo 3DS" / ("0" * 32) / ("0" * 32)
+                   / "title" / "00040000" / "00000000" / "data" / "00000001.sav")
+    assert len(str(old_example)) < 260
+    assert len(str(old_example.with_name("00000001.metadata"))) >= 260
+    with pytest.raises(ValueError, match="chemin.*trop long"):
+        validate_azahar_data_path(prefix)
+
+
 class Windows:
     def __init__(self):
         self.closed = []
@@ -133,3 +144,22 @@ def test_session_can_report_owned_dialog_without_synthetic_user_action(tmp_path)
     assert session.show_dialogs() and calls == [(process.pid, executable)]
     process.code = 0
     session.finish()
+
+
+def test_closed_session_runs_backup_and_reports_errors_without_discarding_data(tmp_path):
+    root = tmp_path / "adventure"
+    root.mkdir()
+    executable = root / "fake.exe"
+    launch = SimpleNamespace(executable=executable, arguments=(), working_directory=root)
+    process, windows = FakeProcess(), Windows()
+    calls = []
+    def backup():
+        calls.append("backup")
+        raise ValueError("backup indisponible")
+    session = NativeEmulatorSession(root, lambda: launch, windows=windows,
+                                    spawn=lambda _: process, running_probe=lambda _: False, backup=backup)
+    session.start()
+    process.code = 0
+    result = session.finish()
+    assert calls == ["backup"] and "backup indisponible" in result.backup_error
+    assert session.finish() == result

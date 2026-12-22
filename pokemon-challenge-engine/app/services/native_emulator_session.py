@@ -247,7 +247,8 @@ def _spawn(launch):
 
 
 class NativeEmulatorSession:
-    def __init__(self, root, prepare, *, windows, spawn=None, running_probe=None, expected_executable=None, progress=None):
+    def __init__(self, root, prepare, *, windows, spawn=None, running_probe=None, expected_executable=None, progress=None,
+                 backup=None):
         self.lock = AdventureLock(root)
         self.prepare, self.windows = prepare, windows
         self.spawn = spawn or _spawn
@@ -255,6 +256,7 @@ class NativeEmulatorSession:
         self.expected_executable = Path(expected_executable) if expected_executable is not None else None
         self.process = self.launch = self.window = self.result = None
         self.progress, self.progress_error, self._progress_started = progress, "", False
+        self.backup = backup
 
     @property
     def running(self):
@@ -319,12 +321,19 @@ class NativeEmulatorSession:
         if self.process is None or self.running:
             raise ValueError("La session n'est pas encore terminée.")
         try:
+            backup_error = ""
+            if self.backup is not None:
+                try:
+                    self.backup()
+                except (OSError, ValueError) as exc:
+                    backup_error = str(exc)
             if self._progress_started:
                 try:
                     self.progress.finish()
                 except (OSError, ValueError) as exc:
                     self.progress_error = str(exc)
-            self.result = NativeSessionResult(self.process.poll(), progress_error=self.progress_error)
+            self.result = NativeSessionResult(self.process.poll(), backup_error=backup_error,
+                                              progress_error=self.progress_error)
             return self.result
         finally:
             self.lock.release()

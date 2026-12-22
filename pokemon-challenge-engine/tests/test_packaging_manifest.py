@@ -102,6 +102,17 @@ def test_corresponding_source_includes_nested_docs_and_matches_snapshot(builder,
     assert "docs/superpowers/plans/refactor.md" in actual
 
 
+def test_corresponding_source_includes_emulator_patches(builder, source_project, tmp_path):
+    patch = source_project / "packaging/windows/emulator.patch"
+    patch.parent.mkdir(parents=True)
+    patch.write_text("synthetic patch", encoding="utf-8")
+    inputs = builder.source_snapshot()
+    assert inputs["packaging/windows/emulator.patch"] == builder.digest(patch)
+    bundle = tmp_path / "bundle"
+    builder.copy_application_sources(bundle, inputs)
+    assert (bundle / "application-source/packaging/windows/emulator.patch").read_text() == "synthetic patch"
+
+
 def test_changed_source_cannot_be_shipped_under_an_older_snapshot(builder, source_project, tmp_path):
     inputs = builder.source_snapshot()
     (source_project / "app/main.py").write_text("changed", encoding="utf-8")

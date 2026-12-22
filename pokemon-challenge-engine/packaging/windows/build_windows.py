@@ -40,7 +40,7 @@ def digest(path):
 def source_snapshot():
     """Track all inputs that may enter the executable or its corresponding sources."""
     folders = ("app", "data", "tools", "packaging/windows", "docs")
-    suffixes = {".py", ".json", ".java", ".md", ".txt", ".vbs", ".ps1", ".svg"}
+    suffixes = {".py", ".json", ".java", ".md", ".txt", ".vbs", ".ps1", ".svg", ".patch"}
     files = [PROJECT / "README.md"]
     files.extend(path for folder in folders for path in (PROJECT / folder).rglob("*")
                  if path.is_file() and (path.suffix in suffixes or path.name == "COPYING"))

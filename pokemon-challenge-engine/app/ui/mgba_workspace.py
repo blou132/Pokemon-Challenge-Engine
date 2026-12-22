@@ -22,14 +22,16 @@ def _foreign_display(handle, parent):
 class MgbaWorkspace(QWidget):
     back_requested = Signal()
 
-    def __init__(self, session, run_name, game_name, parent=None, *, display_factory=None):
+    def __init__(self, session, run_name, game_name, parent=None, *, display_factory=None, emulator_name="mGBA"):
         super().__init__(parent)
         self.session = session
+        self.emulator_name = emulator_name
         self.display_factory = display_factory or _foreign_display
         self._display = None
         self._started_at = None
         self._return_pending = False
         self._close_sent = False
+        self._last_close_at = None
         self._done = False
         self.runner = SetupTaskRunner(self)
         self.runner.succeeded.connect(self._operation_succeeded)
@@ -41,14 +43,15 @@ class MgbaWorkspace(QWidget):
         self.back_button.clicked.connect(self.request_back)
         heading.addWidget(self.back_button)
         heading.addWidget(QLabel(run_name + " · " + game_name), 1)
-        heading.addWidget(QLabel("mGBA · partie classique"))
+        heading.addWidget(QLabel(emulator_name + " · partie classique"))
         outer.addLayout(heading)
         columns = QHBoxLayout()
         controls = QFrame()
         controls.setObjectName("card")
         left = QVBoxLayout(controls)
         left.addWidget(QLabel("COMMANDES"))
-        info = QLabel("Déplacements : flèches\nA : X · B : Z\nL : A · R : S\nStart : Entrée · Select : Retour arrière\n\nManette : configuration dans PCE non disponible ; fonctionnement à vérifier.")
+        info = QLabel("Déplacements : flèches\nA : X · B : Z\nL : A · R : S\nStart : Entrée · Select : Retour arrière\n\nManette : configuration dans PCE non disponible ; fonctionnement à vérifier."
+                      if emulator_name == "mGBA" else "Commandes natives de l'émulateur ; personnalisation intégrée non vérifiée.")
         info.setWordWrap(True)
         left.addWidget(info)
         left.addStretch()
@@ -83,13 +86,13 @@ class MgbaWorkspace(QWidget):
         if self.busy or self.session.process is not None:
             return False
         self._operation = "start"
-        self.status_label.setText("Démarrage de mGBA…")
+        self.status_label.setText("Démarrage de " + self.emulator_name + "…")
         return self.runner.start(self.session.start)
 
     def _operation_succeeded(self, result):
         if self._operation == "start":
             self._started_at = monotonic()
-            self.status_label.setText("Connexion de l'affichage mGBA…")
+            self.status_label.setText("Connexion de l'affichage " + self.emulator_name + "…")
             self.timer.start()
         elif self._operation == "finish":
             self._done = True
@@ -103,7 +106,7 @@ class MgbaWorkspace(QWidget):
                 self._return_pending = False
             else:
                 self.status_label.setText("Partie fermée." if result.exit_code == 0 else
-                                          f"mGBA s'est arrêté (code {result.exit_code}).")
+                                          f"{self.emulator_name} s'est arrêté (code {result.exit_code}).")
                 if self._return_pending:
                     self.back_requested.emit()
         self._operation = ""
@@ -115,6 +118,9 @@ class MgbaWorkspace(QWidget):
 
     def _poll(self):
         if self.session.running:
+            show_dialogs = getattr(self.session, "show_dialogs", None)
+            if show_dialogs and show_dialogs():
+                self.status_label.setText("Une fenêtre de " + self.emulator_name + " attend votre intervention.")
             if self._display is None:
                 try:
                     window = self.session.find_window()
@@ -125,15 +131,16 @@ class MgbaWorkspace(QWidget):
                 except (OSError, ValueError) as exc:
                     self.status_label.setText("Affichage indisponible : " + str(exc))
                 if self._display is None and self._started_at is not None and monotonic() - self._started_at > 15:
-                    self.status_label.setText("Fenêtre mGBA absente ou ambiguë ; la partie reste conservée.")
-            if self._return_pending and not self._close_sent:
+                    self.status_label.setText("Fenêtre " + self.emulator_name + " absente ou ambiguë ; la partie reste conservée.")
+            if self._return_pending and (self._last_close_at is None or monotonic() - self._last_close_at >= 1):
                 try:
                     self._close_sent = self.session.request_close()
                     if self._close_sent:
-                        self.status_label.setText("Fermeture de mGBA et sauvegarde en cours…")
+                        self.status_label.setText("Fermeture de " + self.emulator_name + " en cours…")
                 except (OSError, ValueError) as exc:
                     self.status_label.setText("Fermeture impossible : " + str(exc))
-                    self._return_pending = False
+                finally:
+                    self._last_close_at = monotonic()
             return
         if self.session.process is not None and not self.runner.is_busy and not self._done:
             self.timer.stop()
@@ -142,6 +149,9 @@ class MgbaWorkspace(QWidget):
 
     def request_back(self):
         if self.busy:
+            if self._return_pending and self._close_sent and self.session.running:
+                self._close_sent = False
+                self._last_close_at = None
             self._return_pending = True
             self._poll()
         else:

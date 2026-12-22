@@ -7,16 +7,19 @@ from app.models.run import history_event, utc_now
 
 
 class MgbaProgress:
-    def __init__(self, manager, run_id, *, clock=monotonic, now=utc_now):
+    def __init__(self, manager, run_id, *, clock=monotonic, now=utc_now, emulator_kind="mgba"):
+        if emulator_kind not in {"mgba", "azahar"}:
+            raise ValueError("Émulateur de progression non pris en charge.")
         self.manager, self.run_id = manager, run_id
+        self.emulator_kind = emulator_kind
         self.clock, self.now = clock, now
         self.session_id = None
         self._last_tick = None
 
     def _load(self):
         run = self.manager.load(self.run_id)
-        if (run.launch_profile or {}).get("emulator_kind") != "mgba" or run.status not in {"preparing", "active"}:
-            raise ValueError("La progression ne correspond pas à une aventure mGBA active.")
+        if (run.launch_profile or {}).get("emulator_kind") != self.emulator_kind or run.status not in {"preparing", "active"}:
+            raise ValueError("La progression ne correspond pas à cette aventure active.")
         return run
 
     def start(self):

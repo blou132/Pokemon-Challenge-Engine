@@ -76,3 +76,56 @@ def test_exited_process_is_backed_up_before_return():
     page.close()
     page.deleteLater()
     app.processEvents()
+
+
+def test_workspace_can_describe_experimental_azahar_session():
+    app = QApplication.instance() or QApplication([])
+    session = FakeSession()
+    page = MgbaWorkspace(session, "Aventure", "Jeu", emulator_name="Azahar",
+                         display_factory=lambda _, parent: QLabel("render", parent))
+    assert "Azahar" in " ".join(item.text() for item in page.findChildren(QLabel))
+    assert "non vérifi" in " ".join(item.text().lower() for item in page.findChildren(QLabel))
+    page.close()
+    page.deleteLater()
+    app.processEvents()
+
+
+def test_process_exit_during_close_keeps_pending_return():
+    app = QApplication.instance() or QApplication([])
+    session = FakeSession()
+    def exit_during_close():
+        session.running = False
+        raise ValueError("window already closed")
+    session.request_close = exit_during_close
+    page = MgbaWorkspace(session, "Aventure", "Jeu", display_factory=lambda _, parent: QLabel("render", parent))
+    signal = QSignalSpy(page.back_requested)
+    assert page.start()
+    wait(app, lambda: session.running and not page.runner.is_busy)
+    page.request_back()
+    wait(app, lambda: signal.count() == 1)
+    assert session.finish_calls == 1
+    page.close()
+    page.deleteLater()
+    app.processEvents()
+
+
+def test_transient_close_failure_retries_until_process_exits():
+    app = QApplication.instance() or QApplication([])
+    session = FakeSession()
+    def close_with_race():
+        session.close_calls += 1
+        if session.close_calls == 1:
+            raise ValueError("window temporarily unavailable")
+        session.running = False
+        return True
+    session.request_close = close_with_race
+    page = MgbaWorkspace(session, "Aventure", "Jeu", display_factory=lambda _, parent: QLabel("render", parent))
+    signal = QSignalSpy(page.back_requested)
+    assert page.start()
+    wait(app, lambda: session.running and not page.runner.is_busy)
+    page.request_back()
+    wait(app, lambda: signal.count() == 1)
+    assert session.close_calls == 2 and session.finish_calls == 1
+    page.close()
+    page.deleteLater()
+    app.processEvents()

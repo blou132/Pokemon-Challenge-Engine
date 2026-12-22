@@ -226,6 +226,17 @@ def test_new_mgba_game_is_fixed_and_classic_only(qt_app, catalog):
     close(page, qt_app)
 
 
+def test_new_azahar_game_is_fixed_and_classic_only(qt_app, catalog):
+    page = NewRunPage(catalog)
+    page.configure("x", [], {})
+    page.name_edit.setText("Partie X")
+    values = page.selection()
+    assert values["game_id"] == "x" and values["source"] == "classic"
+    assert values["launch_profile"]["emulator_kind"] == "azahar"
+    assert page.configuration_combo.count() == 1
+    close(page, qt_app)
+
+
 def test_mgba_library_enables_creation_and_owned_run_reprise(qt_app, catalog, manager):
     run = manager.create("Émeraude", "emerald", generation=3, launch_profile={"emulator_kind": "mgba"})
     page = RunsPage(catalog, manager)
@@ -234,6 +245,18 @@ def test_mgba_library_enables_creation_and_owned_run_reprise(qt_app, catalog, ma
     assert page.new_button.isEnabled() and page.cards[0].resume_button.isEnabled()
     assert page.cards[0].run_id == run.run_id
     page.set_mgba_availability(set(), installed=True)
+    assert not page.new_button.isEnabled() and page.cards[0].resume_button.isEnabled()
+    close(page, qt_app)
+
+
+def test_azahar_library_enables_experimental_creation_and_reprise(qt_app, catalog, manager):
+    run = manager.create("X", "x", generation=6, launch_profile={"emulator_kind": "azahar"})
+    page = RunsPage(catalog, manager)
+    page.set_azahar_availability({"x"}, installed=True)
+    assert page.open_game("x")
+    assert page.new_button.isEnabled() and page.cards[0].resume_button.isEnabled()
+    assert page.cards[0].run_id == run.run_id
+    page.set_azahar_availability(set(), installed=True)
     assert not page.new_button.isEnabled() and page.cards[0].resume_button.isEnabled()
     close(page, qt_app)
 
@@ -297,6 +320,73 @@ def test_main_window_creates_and_opens_mgba_adventure(qt_app, catalog, tmp_path,
         window.resume_run(run.run_id)
         wait_for(lambda: window.mgba_workspace is not None and window.mgba_workspace._display is not None)
         assert window.pages.currentWidget() is window.mgba_workspace
+        window.mgba_workspace.request_back()
+        wait_for(lambda: window.mgba_workspace is None)
+    finally:
+        window.close()
+        window.deleteLater()
+        qt_app.processEvents()
+
+
+def test_main_window_creates_and_opens_experimental_azahar_adventure(qt_app, catalog, tmp_path, monkeypatch):
+    from hashlib import sha256
+    from pathlib import Path
+    from time import monotonic, sleep
+    from PySide6.QtWidgets import QLabel
+    from app.services import azahar_runtime, native_emulator_session
+    from app.services.rom_library_service import RomLibraryService
+    from app.ui import mgba_workspace
+    from app.ui.main_window import MainWindow
+
+    def wait_for(predicate):
+        deadline = monotonic() + 15
+        while not predicate() and monotonic() < deadline:
+            qt_app.processEvents()
+            sleep(0.01)
+        assert predicate()
+
+    component = tmp_path / "component"
+    component.mkdir()
+    (component / "azahar.exe").write_bytes(b"synthetic executable")
+    monkeypatch.setattr(azahar_runtime, "load_inventory", lambda: {"azahar.exe": sha256(b"synthetic executable").hexdigest()})
+    monkeypatch.setattr(azahar_runtime, "find_installation", lambda _: component)
+
+    class FakeSession:
+        def __init__(self, *args, **kwargs):
+            self.process, self.running = None, False
+
+        def start(self):
+            self.process, self.running = object(), True
+
+        def find_window(self):
+            return native_emulator_session.NativeWindow(10, 20, 20) if self.running else None
+
+        def request_close(self):
+            self.running = False
+            return True
+
+        def finish(self):
+            return native_emulator_session.NativeSessionResult(0)
+
+    monkeypatch.setattr(native_emulator_session, "NativeEmulatorSession", FakeSession)
+    monkeypatch.setattr(native_emulator_session, "OwnedQtWindow", lambda _: object())
+    monkeypatch.setattr(mgba_workspace, "_foreign_display", lambda _, parent: QLabel("synthetic", parent))
+    window = MainWindow(catalog, tmp_path / "data", library_service=RomLibraryService(tmp_path / "library"))
+    try:
+        source = tmp_path / "game.3ds"
+        source.write_bytes(b"synthetic game")
+        window.external_library.import_file(source, "x")
+        window.navigate(6)
+        assert window.runs_page.open_game("x") and window.runs_page.new_button.isEnabled()
+        window.new_run(game_id="x")
+        window.new_run_page.name_edit.setText("Synthetic")
+        window._create_run(window.new_run_page.selection())
+        wait_for(lambda: not window.create_prepare.is_busy)
+        run = next(run for run in window.runs.list_runs() if run.game_id == "x")
+        assert Path(run.launch_profile["rom_path"]).read_bytes() == source.read_bytes()
+        window.resume_run(run.run_id)
+        wait_for(lambda: window.mgba_workspace is not None and window.mgba_workspace._display is not None)
+        assert window.mgba_workspace.emulator_name == "Azahar expérimental"
         window.mgba_workspace.request_back()
         wait_for(lambda: window.mgba_workspace is None)
     finally:

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QComboBox, QFormLayout, QHBoxLayout, QLineEdit, QP
 from app.core.challenge_engine import ChallengeEngine
 from app.services.rom_transformation_service import transformation_options
 from app.services.mgba_support import known_mgba_game
+from app.services.external_support import known_azahar_game
 from app.ui.challenge_page import challenge_summary
 from app.ui.widgets.common import card, label, page_layout
 
@@ -65,9 +66,9 @@ class NewRunPage(QWidget):
 
     def configure(self, game_id, profiles, launch_profiles, profile=None):
         game = self.catalog.games.get(game_id)
-        if game is None or not (game.supports_melonds or known_mgba_game(game)):
+        if game is None or not (game.supports_melonds or known_mgba_game(game) or known_azahar_game(game)):
             raise ValueError("Ce jeu n'est pas disponible pour une nouvelle partie.")
-        if known_mgba_game(game) and profile is not None:
+        if (known_mgba_game(game) or known_azahar_game(game)) and profile is not None:
             raise ValueError("Seule une partie classique est disponible pour ce jeu.")
         if profile is not None and profile.challenge.game_id != game_id:
             raise ValueError("Le modèle ne correspond pas au jeu choisi.")
@@ -107,6 +108,7 @@ class NewRunPage(QWidget):
         else:
             self.summary.setText("Partie classique · nouvelle sauvegarde")
             self.details.setText("mGBA · partie classique, sans suivi automatique de challenge." if known_mgba_game(game) else
+                                 "Azahar expérimental · identité indiquée par vous, lancement en jeu non vérifié, sans challenge." if known_azahar_game(game) else
                                  game.compatibility_summary if game.status == "classic_only" else
                                  "Suivi disponible selon les événements observés. Pour ajouter des règles, créez d'abord un modèle dans Challenges.")
 
@@ -131,6 +133,9 @@ class NewRunPage(QWidget):
         if known_mgba_game(self.catalog.games[self._game_id]):
             return {"game_id": self._game_id, "name": name, "source": "classic", "profile_id": None,
                     "save_mode": "new", "save_path": None, "launch_profile": {"emulator_kind": "mgba"}}
+        if known_azahar_game(self.catalog.games[self._game_id]):
+            return {"game_id": self._game_id, "name": name, "source": "classic", "profile_id": None,
+                    "save_mode": "new", "save_path": None, "launch_profile": {"emulator_kind": "azahar"}}
         if options.get("emulator_kind") != "melonds":
             options["emulator_path"] = ""
         options.update(emulator_kind="melonds", save_path="", ini_path="", apply_settings=False)

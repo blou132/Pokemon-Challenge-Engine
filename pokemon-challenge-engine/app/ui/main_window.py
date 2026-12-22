@@ -130,9 +130,13 @@ class MainWindow(QMainWindow):
                                           library_service=library_service)
         self.mgba_library = (self.settings_page.mgba_library_panel.library
                              if self.settings_page.mgba_library_panel is not None else None)
+        self.external_library = (self.settings_page.external_library_panel.library
+                                 if self.settings_page.external_library_panel is not None else None)
         self.mgba_workspace = None
         if self.settings_page.mgba_library_panel is not None:
             self.settings_page.mgba_library_panel.library_changed.connect(self._refresh_mgba_availability)
+        if self.settings_page.external_library_panel is not None:
+            self.settings_page.external_library_panel.library_changed.connect(self._refresh_azahar_availability)
         self.new_run_page = NewRunPage(catalog)
         self.new_run_page.back_requested.connect(self._back_from_creation)
         self.new_run_page.create_requested.connect(self._create_run)
@@ -196,6 +200,7 @@ class MainWindow(QMainWindow):
                 self.pages.addWidget(self.runs_page)
             self.runs_page.refresh()
             self._refresh_mgba_availability()
+            self._refresh_azahar_availability()
             active = self.run_controller.active_run
             try:
                 active_id = active.run_id if active else self.runs.active_id
@@ -373,10 +378,14 @@ class MainWindow(QMainWindow):
         from app.services.run_launch_service import RunLaunchService
         from app.services.mgba_support import known_mgba_game
         from app.services.mgba_runtime import find_installation as find_mgba
+        from app.services.external_support import known_azahar_game
+        from app.services.azahar_runtime import find_installation as find_azahar
         component = find_mgba(self.base_dir) if known_mgba_game(self.catalog.games.get(values.get("game_id"))) else None
+        azahar = find_azahar(self.base_dir) if known_azahar_game(self.catalog.games.get(values.get("game_id"))) else None
         service = RunCreationService(self.catalog, self.runs, self.profiles,
             RunLaunchService(self.base_dir, self.config, setup=self.setup_service()),
-            multiconsole_library=self.mgba_library, mgba_component=component)
+            multiconsole_library=self.mgba_library, mgba_component=component,
+            external_library=self.external_library, azahar_component=azahar)
         selected = deepcopy(values)
         self.new_run_page.set_busy(True)
         self.settings_page.import_save_button.setEnabled(False)
@@ -450,6 +459,55 @@ class MainWindow(QMainWindow):
             self.runs_page.set_mgba_availability(set(), installed=False)
             self.statusBar().showMessage("Bibliothèque mGBA à vérifier : " + str(exc))
 
+    def _refresh_azahar_availability(self):
+        if self.runs_page is None:
+            return
+        if self.external_library is None:
+            self.runs_page.set_azahar_availability(set(), installed=False)
+            return
+        try:
+            from app.services.azahar_runtime import find_installation
+            entries = self.external_library.list_entries()
+            installed = find_installation(self.base_dir) is not None
+            counts = {}
+            for entry in entries:
+                if entry.platform == "Nintendo 3DS":
+                    counts[entry.game_id] = counts.get(entry.game_id, 0) + 1
+            self.runs_page.set_azahar_availability({key for key, count in counts.items() if count == 1}, installed=installed)
+        except (OSError, ValueError) as exc:
+            self.runs_page.set_azahar_availability(set(), installed=False)
+            self.statusBar().showMessage("Bibliothèque Azahar à vérifier : " + str(exc))
+
+    def _resume_azahar(self, run):
+        from app.services.azahar_runtime import find_installation, prepare_azahar_runtime
+        from app.services.external_game_context import context_for_azahar
+        from app.services.native_emulator_session import NativeEmulatorSession, OwnedQtWindow
+        from app.services.mgba_progress import MgbaProgress
+        from app.ui.mgba_workspace import MgbaWorkspace
+        try:
+            paths, entry = context_for_azahar(self.runs, self.catalog, run)
+            component = find_installation(self.base_dir)
+            if component is None:
+                raise ValueError("Le composant Azahar est indisponible.")
+            session = NativeEmulatorSession(paths.root, lambda: prepare_azahar_runtime(paths, entry, component),
+                                            windows=OwnedQtWindow("Azahar "),
+                                            expected_executable=paths.root / "emulator/azahar.exe",
+                                            progress=MgbaProgress(self.runs, run.run_id, emulator_kind="azahar"))
+            if self.mgba_workspace is not None:
+                self.pages.removeWidget(self.mgba_workspace)
+                self.mgba_workspace.deleteLater()
+            workspace = MgbaWorkspace(session, run.name, self.catalog.games[run.game_id].name, self,
+                                      emulator_name="Azahar expérimental")
+            workspace.back_requested.connect(self._mgba_returned)
+            self.mgba_workspace = workspace
+            self.pages.addWidget(workspace)
+            self.pages.setCurrentWidget(workspace)
+            self.runs_button.setChecked(True)
+            if not workspace.start():
+                raise ValueError("Impossible de démarrer la session Azahar.")
+        except (OSError, ValueError) as exc:
+            self.statusBar().showMessage("Reprise impossible : " + str(exc), 10000)
+
     def _resume_mgba(self, run):
         from app.services.mgba_context import context_for_run
         from app.services.mgba_runtime import find_installation
@@ -520,6 +578,12 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage("Terminez la session actuelle avant de reprendre cette partie.")
                 return
             self._resume_mgba(run)
+            return
+        if (run.launch_profile or {}).get("emulator_kind") == "azahar":
+            if self._session_busy():
+                self.statusBar().showMessage("Terminez la session actuelle avant de reprendre cette partie.")
+                return
+            self._resume_azahar(run)
             return
         self._request_run(run_id)
         self._open_after_activation = True
@@ -954,7 +1018,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         if (self.settings_page.library_panel.is_busy or
-                (self.settings_page.mgba_library_panel is not None and self.settings_page.mgba_library_panel.is_busy)):
+                (self.settings_page.mgba_library_panel is not None and self.settings_page.mgba_library_panel.is_busy) or
+                (self.settings_page.external_library_panel is not None and self.settings_page.external_library_panel.is_busy)):
             self.statusBar().showMessage("Attendez la fin de l'opération de bibliothèque avant de fermer PCE.")
             event.ignore()
             return

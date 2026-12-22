@@ -32,3 +32,17 @@ def test_non_mgba_run_is_never_modified(tmp_path):
     with pytest.raises(ValueError):
         MgbaProgress(manager, run.run_id).start()
     assert manager._file(run.run_id).read_bytes() == before
+
+
+def test_azahar_session_records_elapsed_time_without_game_observations(tmp_path):
+    manager = RunManager(tmp_path / "runs")
+    run = manager.create("Test", "x", generation=6, launch_profile={"emulator_kind": "azahar"})
+    ticks = iter([100.0, 105.0])
+    base = datetime.fromisoformat(run.created_at) + timedelta(seconds=1)
+    dates = iter([(base + timedelta(seconds=n)).isoformat() for n in (0, 5)])
+    progress = MgbaProgress(manager, run.run_id, emulator_kind="azahar", clock=lambda: next(ticks), now=lambda: next(dates))
+    progress.start()
+    progress.finish()
+    saved = manager.load(run.run_id)
+    assert saved.status == "active" and saved.total_play_seconds == 5.0
+    assert saved.current_zone is None and saved.badges is None and not saved.current_party

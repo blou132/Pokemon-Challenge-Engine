@@ -127,6 +127,10 @@ class AdventureSavesPage(QWidget):
         if options.get("emulator_kind") == "mgba":
             self.manage_hint.setText("Fermez la partie avant de créer ou restaurer un backup mGBA.")
         save = self._inspect_save(run, options)
+        if options.get("emulator_kind") == "azahar" and save is None:
+            self.save_label.setText("Azahar conserve ses données dans le dossier privé de cette aventure. "
+                                    "La détection et la restauration des sauvegardes ne sont pas encore vérifiées.")
+            self.manage_hint.setText("La gestion des backups Azahar n'est pas encore disponible dans PCE.")
         if save is not None and options.get("backup_directory"):
             try:
                 service = SaveManagerService(self._path(options["backup_directory"]))

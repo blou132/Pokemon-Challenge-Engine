@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QM
 from app.core.manual_rule_event import capture_records
 from app.services.emulator_registry import emulator_for_platform
 from app.services.mgba_support import known_mgba_game
+from app.services.external_support import known_azahar_game
 from app.ui.run_dialogs import (
     RunDetailsDialog, STATUS_LABELS, active_deaths, badges_text, display_date,
     display_duration, rule_names, zone_name,
@@ -25,7 +26,7 @@ class RunCard(QWidget):
     archive_requested = Signal(str, str)
     action_requested = Signal(str, str, object)
 
-    def __init__(self, run, catalog, *, active=False, highlighted=False, mgba_available=False, parent=None):
+    def __init__(self, run, catalog, *, active=False, highlighted=False, mgba_available=False, azahar_available=False, parent=None):
         super().__init__(parent)
         self.run_id = run.run_id
         # Let the page scroll instead of compressing the statistics and actions.
@@ -61,7 +62,8 @@ class RunCard(QWidget):
         self.resume_button = QPushButton("Jouer")
         self.resume_button.setObjectName("primary")
         supported = game is not None and (game.supports_melonds or
-                    (mgba_available and known_mgba_game(game) and (run.launch_profile or {}).get("emulator_kind") == "mgba"))
+                    (mgba_available and known_mgba_game(game) and (run.launch_profile or {}).get("emulator_kind") == "mgba") or
+                    (azahar_available and known_azahar_game(game) and (run.launch_profile or {}).get("emulator_kind") == "azahar"))
         self.resume_button.setEnabled(supported and run.status in ("preparing", "active"))
         self.resume_button.setToolTip("Reprend cette partie et vérifie son environnement de jeu." if self.resume_button.isEnabled()
                                       else "Intégration non disponible pour ce jeu." if not supported
@@ -104,6 +106,7 @@ class RunsPage(QWidget):
         self.game_cards, self.planned_cards, self.legacy_cards, self.generation_grids = {}, {}, {}, {}
         self._dialogs, self._game_states = {}, {}
         self._mgba_ready, self._mgba_installed = set(), False
+        self._azahar_ready, self._azahar_installed = set(), False
         self._detection_busy = False
         self._highlight_scroll = QTimer(self)
         self._highlight_scroll.setSingleShot(True)
@@ -209,7 +212,7 @@ class RunsPage(QWidget):
         self.selected_game_id = game_id
         game = self.catalog.games.get(game_id)
         self.game_title.setText(game.name if game else game_id)
-        self.new_button.setEnabled((game_id in self.game_cards or game_id in self._mgba_ready) and not self._detection_busy)
+        self.new_button.setEnabled((game_id in self.game_cards or game_id in self._mgba_ready or game_id in self._azahar_ready) and not self._detection_busy)
         self.stack.setCurrentWidget(self.game_page)
         self._render()
         return True
@@ -230,12 +233,20 @@ class RunsPage(QWidget):
 
     def set_detection_busy(self, busy):
         self._detection_busy = busy
-        self.new_button.setEnabled(not busy and (self.selected_game_id in self.game_cards or self.selected_game_id in self._mgba_ready))
+        self.new_button.setEnabled(not busy and (self.selected_game_id in self.game_cards or self.selected_game_id in self._mgba_ready or self.selected_game_id in self._azahar_ready))
 
     def set_mgba_availability(self, game_ids, *, installed):
         self._mgba_installed = installed is True
         self._mgba_ready = {game_id for game_id in game_ids if self._mgba_installed and
                             known_mgba_game(self.catalog.games.get(game_id))}
+        self.set_detection_busy(self._detection_busy)
+        self._update_tiles()
+        self._render()
+
+    def set_azahar_availability(self, game_ids, *, installed):
+        self._azahar_installed = installed is True
+        self._azahar_ready = {game_id for game_id in game_ids if self._azahar_installed and
+                              known_azahar_game(self.catalog.games.get(game_id))}
         self.set_detection_busy(self._detection_busy)
         self._update_tiles()
         self._render()
@@ -252,6 +263,8 @@ class RunsPage(QWidget):
             state = ("Dans votre bibliothèque" if status == "ready" else "À importer pour créer une partie" if status == "not_found" else "Bibliothèque à vérifier")
             if game_id in self._mgba_ready:
                 state = "mGBA · Dans votre bibliothèque"
+            elif game_id in self._azahar_ready:
+                state = "Azahar expérimental · Identité non vérifiée"
             elif game_id in self.planned_cards:
                 game = self.catalog.games[game_id]
                 try:
@@ -378,10 +391,10 @@ class RunsPage(QWidget):
         visible_suffix, total_suffix = "s" if len(runs) != 1 else "", "s" if total != 1 else ""
         self.summary.setText(f"{len(runs)} partie{visible_suffix} affichée{visible_suffix} · {total} enregistrée{total_suffix}")
         game = self.catalog.games.get(self.selected_game_id)
-        if not total and self.selected_game_id in self.planned_cards and self.selected_game_id not in self._mgba_ready:
+        if not total and self.selected_game_id in self.planned_cards and self.selected_game_id not in self._mgba_ready and self.selected_game_id not in self._azahar_ready:
             message = ("Sortie prévue en 2027. Intégration non disponible." if game.release_state == "announced"
                        else "Intégration non disponible pour ce jeu. Aucune partie ne peut encore être créée.")
-        elif not total and (self.selected_game_id in self.game_cards or self.selected_game_id in self._mgba_ready):
+        elif not total and (self.selected_game_id in self.game_cards or self.selected_game_id in self._mgba_ready or self.selected_game_id in self._azahar_ready):
             message = "Aucune partie pour ce jeu. Cliquez sur Nouvelle partie pour commencer une aventure."
         else:
             message = "Aucune partie ne correspond à ces filtres."
@@ -389,7 +402,8 @@ class RunsPage(QWidget):
         self.empty_label.setVisible(not runs)
         for run in runs:
             widget = RunCard(run, self.catalog, active=run.run_id == self.active_run_id,
-                             highlighted=run.run_id == self.highlighted_run_id, mgba_available=self._mgba_installed)
+                             highlighted=run.run_id == self.highlighted_run_id, mgba_available=self._mgba_installed,
+                             azahar_available=self._azahar_installed)
             widget.resume_requested.connect(self.resume_requested)
             widget.details_requested.connect(self.open_details)
             widget.saves_requested.connect(self.saves_requested)

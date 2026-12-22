@@ -1,6 +1,7 @@
 """Bibliothèque, moteur, données et diagnostics dans quatre sections distinctes."""
 
 import json
+from types import SimpleNamespace
 
 from PySide6.QtCore import QUrl, Signal
 from PySide6.QtGui import QDesktopServices
@@ -39,6 +40,7 @@ class SettingsPage(QWidget):
         self.library_panel.library_changed.connect(self.library_changed)
         library_box.addWidget(self.library_panel)
         self.mgba_library_panel = None
+        self.external_library_panel = None
         if library_service is not None:
             from app.services.multiconsole_library import MultiConsoleLibrary
             from app.ui.mgba_library_panel import MgbaLibraryPanel
@@ -46,6 +48,12 @@ class SettingsPage(QWidget):
                                                        game_names={game.id: game.name for game in self.games})
             self.mgba_library_panel.library_changed.connect(self.library_changed)
             library_box.addWidget(self.mgba_library_panel)
+            from app.services.external_game_library import ExternalGameLibrary
+            from app.ui.external_library_panel import ExternalLibraryPanel
+            catalog = SimpleNamespace(games={game.id: game for game in self.games})
+            self.external_library_panel = ExternalLibraryPanel(ExternalGameLibrary(library_service.root, catalog), self)
+            self.external_library_panel.library_changed.connect(self.library_changed)
+            library_box.addWidget(self.external_library_panel)
         library_box.addStretch()
         self.sections.addTab(library_tab, "Bibliothèque de jeux")
 
@@ -155,7 +163,7 @@ class SettingsPage(QWidget):
         self.storage_label.setText(message)
 
     def shutdown_library(self, timeout_ms=5000):
-        if self.storage_runner.is_busy:
+        if self.storage_runner.is_busy or (self.external_library_panel is not None and self.external_library_panel.is_busy):
             return False
         if self.mgba_library_panel is not None and not self.mgba_library_panel.shutdown(timeout_ms):
             return False

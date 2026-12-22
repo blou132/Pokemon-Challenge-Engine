@@ -140,7 +140,7 @@ class LibretroWorkspace(QWidget):
         title.addWidget(QLabel("mGBA · partie classique"))
         outer.addLayout(title)
         columns = QHBoxLayout()
-        controls = QLabel("COMMANDES\n\nFlèches : déplacements\nX : A · Z : B\nEntrée : Start\nRetour arrière : Select\n\nManette XInput prise en charge")
+        controls = QLabel("COMMANDES\n\nFlèches : déplacements\nX : A · Z : B\nA : L · S : R\nEntrée : Start\nRetour arrière : Select\n\nManette XInput prise en charge")
         controls.setWordWrap(True)
         columns.addWidget(controls)
         self.display = LibretroDisplay()

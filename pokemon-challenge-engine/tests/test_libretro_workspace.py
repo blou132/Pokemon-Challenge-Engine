@@ -66,6 +66,9 @@ def test_workspace_runs_frames_accepts_buttons_and_closes_session():
         time.sleep(0.005)
     assert not page.display.image.isNull()
     assert audio and audio[0] == b"\x01\x00\x01\x00"
+    # This test injects controller events itself; do not let the physical poll
+    # clear those events when the test window is not the active Windows window.
+    page.gamepad_timer.stop()
     page.display.buttons_changed.emit(frozenset({"a"}))
     while frozenset({"a"}) not in session.worker.buttons and time.monotonic() < deadline:
         app.processEvents()

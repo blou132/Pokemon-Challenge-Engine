@@ -30,16 +30,29 @@ def _native_candidates():
 
 
 def _supported(paths, entry):
-    if entry.platform != "Game Boy" or entry.game_id not in {"red", "blue", "yellow"}:
+    gba_game = entry.platform == "Game Boy Advance" and entry.game_id in {"firered", "leafgreen"}
+    gb_game = entry.platform == "Game Boy" and entry.game_id in {"red", "blue", "yellow"}
+    if not (gba_game or gb_game):
         return False
     with _regular(paths.rom).open("rb") as source:
-        source.seek(0x147)
-        return source.read(1) == b"\x1b"
+        if gb_game:
+            source.seek(0x147)
+            return source.read(1) == b"\x1b"
+        if gba_game:
+            source.seek(0xac)
+            code = source.read(4)
+            return (len(code) == 4 and code[:3] == {"firered": b"BPR", "leafgreen": b"BPG"}[entry.game_id]
+                    and code[3:] in b"FEDISJ")
+    return False
 
 
 def find_native_for_run(paths, entry):
     if not _supported(paths, entry):
         return None
+    if entry.platform == "Game Boy Advance":
+        save = local_path(paths.saves / (entry.game_id + ".sav"))
+        if save.exists() and _regular(save).stat().st_size != 128 * 1024:
+            return None
     for candidate in _native_candidates():
         try:
             component = _regular(local_path(candidate))
@@ -79,6 +92,8 @@ class LibretroAdventure:
                 raise ValueError("Une session mGBA utilise déjà cette aventure.")
             self.worker = self.worker_factory(self.component, self.paths.rom, dll_sha256=self.component_sha256,
                                               rom_sha256=self.entry.sha256)
+            if self.entry.platform == "Game Boy Advance" and len(self.worker.read_battery_ram()) != 128 * 1024:
+                raise ValueError("Mémoire de sauvegarde GBA incompatible ; données conservées.")
             if self.save.exists():
                 _regular(self.save)
                 before = file_signature(self.save)

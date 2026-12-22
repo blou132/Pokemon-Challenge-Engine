@@ -124,6 +124,62 @@ def test_native_selection_refuses_unverified_component_and_unsupported_games(adv
     assert libretro_adventure.find_native_for_run(paths, entry) is None
 
 
+@pytest.mark.parametrize(("game_id", "code"), [("firered", b"BPRF"), ("leafgreen", b"BPGF")])
+def test_native_selection_recognizes_non_rtc_gba_cartridges(adventure, game_id, code):
+    from app.services.libretro_adventure import _supported
+    paths, entry = adventure
+    entry.game_id, entry.platform = game_id, "Game Boy Advance"
+    rom = bytearray(paths.rom.read_bytes())
+    rom[0xac:0xb0] = code
+    paths.rom.write_bytes(rom)
+    assert _supported(paths, entry)
+    rom[0xac:0xb0] = b"BPEF"
+    paths.rom.write_bytes(rom)
+    assert not _supported(paths, entry)
+
+
+def test_native_gba_selection_preserves_incompatible_existing_saves(adventure, tmp_path, monkeypatch):
+    import hashlib
+    from app.services import libretro_adventure
+    paths, entry = adventure
+    entry.game_id, entry.platform = "firered", "Game Boy Advance"
+    rom = bytearray(paths.rom.read_bytes())
+    rom[0xac:0xb0] = b"BPRF"
+    paths.rom.write_bytes(rom)
+    component = tmp_path / "core.dll"
+    component.write_bytes(b"core")
+    monkeypatch.setattr(libretro_adventure, "_native_candidates", lambda: (component,))
+    monkeypatch.setattr(libretro_adventure, "NATIVE_SHA256", hashlib.sha256(b"core").hexdigest())
+    save = paths.saves / "firered.sav"
+    save.write_bytes(b"legacy save")
+    assert libretro_adventure.find_native_for_run(paths, entry) is None
+    assert save.read_bytes() == b"legacy save"
+
+
+def test_gba_battery_data_survives_close_and_reopen(adventure):
+    from app.services.libretro_adventure import LibretroAdventure
+    paths, entry = adventure
+    entry.game_id, entry.platform = "firered", "Game Boy Advance"
+    rom = bytearray(paths.rom.read_bytes())
+    rom[0xac:0xb0] = b"BPRF"
+    paths.rom.write_bytes(rom)
+
+    class GbaWorker(Worker):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.ram = b"\xff" * (128 * 1024)
+
+    session = LibretroAdventure(paths, entry, "unused", "0" * 64, worker_factory=GbaWorker,
+                                 running_probe=lambda _: False)
+    session.start().ram = b"a" * (128 * 1024)
+    session.close()
+    reopened = LibretroAdventure(paths, entry, "unused", "0" * 64, worker_factory=GbaWorker,
+                                  running_probe=lambda _: False)
+    assert reopened.start().ram == b"a" * (128 * 1024)
+    reopened.close()
+    assert paths.rom.read_bytes() == rom
+
+
 def test_session_records_progress_on_start_and_close(adventure):
     from app.services.libretro_adventure import LibretroAdventure
     paths, entry = adventure

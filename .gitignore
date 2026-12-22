@@ -106,6 +106,7 @@ savestates/
 *.[rR][aA][rR]
 
 # Binaires d'émulateur et bibliothèques Lua fournis par l'installation locale.
+/pokemon-challenge-engine/tools/azahar/
 *.exe
 *.dll
 # Outils Randomizer externes et compilation Java locale.

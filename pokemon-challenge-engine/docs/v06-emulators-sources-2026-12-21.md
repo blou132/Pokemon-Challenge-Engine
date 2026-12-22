@@ -54,4 +54,6 @@ Un autre essai dans un dossier plus profond a rencontré l'erreur Windows 206 lo
 
 ## Point à vérifier avant Project64
 
-Le [code source Project64 3.0.1-5664-2df3434](https://github.com/project64/project64/blob/3.0.1-5664-2df3434/Source/Common/Util.cpp) peut proposer de terminer un autre processus portant le même nom. L'exécutable téléchargé annonce cette révision dans ses métadonnées, sans preuve indépendante que le binaire correspond exactement à ces sources. L'adaptateur devra protéger les autres sessions avant tout lancement ; Project64 n'a pas été lancé pendant cette reprise.
+Le [code source Project64 3.0.1-5664-2df3434](https://github.com/project64/project64/blob/3.0.1-5664-2df3434/Source/Common/Util.cpp) peut proposer de terminer un autre processus portant le même nom. L'exécutable téléchargé annonce cette révision dans ses métadonnées, sans preuve indépendante que le binaire correspond exactement à ces sources. L'adaptateur devra protéger les autres sessions avant tout lancement.
+
+Un essai sans jeu a été effectué sur une copie de travail séparée, après vérification qu'aucune instance Project64 n'était active. Sa configuration privée contenait `Check Running=0`. Le processus a démarré et créé ses répertoires locaux, mais aucune fenêtre principale n'a été identifiée dans cet essai masqué ; seule l'instance de test a été arrêtée. Ce résultat ne valide ni le rendu intégré ni les sauvegardes. La configuration devra être vérifiée pour chaque aventure et le comportement de fermeture devra être établi avant d'activer Project64 dans PCE.

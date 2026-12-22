@@ -54,4 +54,4 @@ Un autre essai dans un dossier plus profond a rencontré l'erreur Windows 206 lo
 
 ## Point à vérifier avant Project64
 
-Le [code amont actuel de Project64](https://github.com/project64/project64/blob/develop/Source/Common/Util.cpp) peut proposer de terminer un autre processus portant le même nom. Ce comportement est conditionnel et sa présence dans le binaire 3.0.1 téléchargé n'est pas encore confirmée. L'adaptateur devra vérifier la version et protéger les autres sessions avant tout lancement ; Project64 n'a pas été lancé pendant cette reprise.
+Le [code source Project64 3.0.1-5664-2df3434](https://github.com/project64/project64/blob/3.0.1-5664-2df3434/Source/Common/Util.cpp) peut proposer de terminer un autre processus portant le même nom. L'exécutable téléchargé annonce cette révision dans ses métadonnées, sans preuve indépendante que le binaire correspond exactement à ces sources. L'adaptateur devra protéger les autres sessions avant tout lancement ; Project64 n'a pas été lancé pendant cette reprise.

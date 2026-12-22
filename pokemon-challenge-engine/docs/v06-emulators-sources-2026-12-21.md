@@ -84,6 +84,8 @@ Pour Rubis, Saphir et Émeraude, un cœur expérimental distinct expose les 16 o
 
 Les nouveaux backups Azahar incluent aussi les fichiers du répertoire `extdata` privé de l'aventure lorsqu'il contient des fichiers. La restauration conserve les données précédentes dans le dossier de récupération et rétablit sauvegarde et données supplémentaires en cas d'échec d'installation. Les anciens backups sans ces fichiers conservent les données supplémentaires actuelles. Les répertoires `extdata` vides ne sont pas représentés ; le fonctionnement en jeu réel reste à vérifier. Les 29 tests ciblés des backups et de leur interface ont réussi.
 
+La suite générale exécutée en parallèle des derniers changements a réussi : 2 863 tests et 7 ignorés, puis 54 et 2 tests de l'interface dans deux processus. Les modifications Azahar intervenues pendant cette suite ont été vérifiées séparément par les 29 tests ciblés ci-dessus. Après les essais sur copies, les services de bibliothèque ont revérifié les 9 maîtresses DS, 11 mGBA et 8 3DS : toutes correspondent à leurs entrées enregistrées.
+
 ## Checklist unique de finalisation V0.6
 
 - [ ] mGBA : valider en jeu les états et la RTC GBC/GBA, ainsi que les sauvegardes historiques de formats différents ; conserver le parcours historique tant que nécessaire et préparer la distribution des cœurs.

@@ -26,6 +26,11 @@ def azahar_save_data_directory(paths, entry):
                       / f"{title >> 32:08x}" / f"{title & 0xffffffff:08x}" / "data")
 
 
+def azahar_extdata_directory(paths, entry):
+    # Each adventure owns its entire user directory, including this extdata tree.
+    return local_path(azahar_save_data_directory(paths, entry).parents[3] / "extdata")
+
+
 def backup_azahar_save(paths, entry):
     data = azahar_save_data_directory(paths, entry)
     backups = local_path(paths.backups)
@@ -39,20 +44,28 @@ def backup_azahar_save(paths, entry):
     count = 0
     def fail_walk(error):
         raise error
-    for folder, dirs, names in os.walk(saved, followlinks=False, onerror=fail_walk):
-        base = local_path(folder)
-        count += len(dirs) + len(names)
-        if count > 2048:
-            raise ValueError("Trop de fichiers de sauvegarde 3DS.")
-        for name in dirs:
-            local_path(base / name)
-        for name in names:
-            path = _regular(local_path(base / name))
-            files.append((path, path.relative_to(data).as_posix()))
+    extra = azahar_extdata_directory(paths, entry)
+    for tree, relative_root, prefix in ((saved, data, ""), (extra, extra, "extdata/")):
+        if tree == extra and not tree.exists():
+            continue
+        if not tree.is_dir():
+            raise ValueError("Données supplémentaires 3DS invalides.")
+        for folder, dirs, names in os.walk(tree, followlinks=False, onerror=fail_walk):
+            base = local_path(folder)
+            count += len(dirs) + len(names)
+            if count > 2048:
+                raise ValueError("Trop de fichiers de sauvegarde 3DS.")
+            for name in dirs:
+                local_path(base / name)
+            for name in names:
+                path = _regular(local_path(base / name))
+                files.append((path, prefix + path.relative_to(relative_root).as_posix()))
     if metadata.exists():
         files.append((_regular(metadata), metadata.name))
     if not files:
         return None
+    if len(files) > 2048:
+        raise ValueError("Trop de fichiers de sauvegarde 3DS.")
     if sum(path.stat().st_size for path, _ in files) > 512 * 1024 * 1024:
         raise ValueError("Sauvegarde 3DS trop volumineuse.")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")

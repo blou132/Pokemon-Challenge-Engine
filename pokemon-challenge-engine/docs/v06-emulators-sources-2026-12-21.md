@@ -82,10 +82,12 @@ Une extension locale de mGBA 0.10.5 expose la synchronisation RTC déjà fournie
 
 Pour Rubis, Saphir et Émeraude, un cœur expérimental distinct expose les 16 octets RTC du moteur GBA et conserve le format mGBA de 131 072 + 16 octets. Les sauvegardes existantes de format différent restent sur le parcours historique. Sur des copies privées des trois jeux, les essais ont produit images et audio, rechargé une sauvegarde synthétique et créé puis repris un état ; les empreintes des maîtresses et des copies sont restées identiques. Rapport local : `runtime/v06-gba-rtc-real-bc63392c831d4c25bcec022aa17b115d/report.json`. La sauvegarde depuis le jeu et le comportement réel de l'horloge ne sont pas encore validés. La modification source est dans `packaging/windows/mgba-libretro-gba-rtc.patch` ; la DLL reste locale et non distribuée. Les 112 tests ciblés et les six tests d'interface mGBA/Azahar ont réussi.
 
+Les nouveaux backups Azahar incluent aussi les fichiers du répertoire `extdata` privé de l'aventure lorsqu'il contient des fichiers. La restauration conserve les données précédentes dans le dossier de récupération et rétablit sauvegarde et données supplémentaires en cas d'échec d'installation. Les anciens backups sans ces fichiers conservent les données supplémentaires actuelles. Les répertoires `extdata` vides ne sont pas représentés ; le fonctionnement en jeu réel reste à vérifier. Les 29 tests ciblés des backups et de leur interface ont réussi.
+
 ## Checklist unique de finalisation V0.6
 
 - [ ] mGBA : valider en jeu les états et la RTC GBC/GBA, ainsi que les sauvegardes historiques de formats différents ; conserver le parcours historique tant que nécessaire et préparer la distribution des cœurs.
-- [ ] Azahar : chemin long sans dépendance exclusive aux alias courts, tactile, commandes et paramètres ; sauvegardes, restauration et données supplémentaires à valider en jeu.
+- [ ] Azahar : chemin long sans dépendance exclusive aux alias courts, tactile, commandes et paramètres ; sauvegardes, restauration et données supplémentaires à valider en jeu, y compris les répertoires supplémentaires vides.
 - [ ] Project64 : adaptateur complet, isolation des instances et essais de rendu, commandes et sauvegardes.
 - [ ] Dolphin, Cemu, Eden et Eden NX2 : adaptateurs, isolation et capacités réelles ; la compatibilité Switch 2 reste expérimentale et non validée.
 - [ ] Distribution : inventorier les dépendances, notices et sources correspondantes ; produire et vérifier l'EXE et le ZIP sans données personnelles ni composants non autorisés.

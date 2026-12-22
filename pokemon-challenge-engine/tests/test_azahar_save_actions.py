@@ -33,6 +33,58 @@ def test_restore_backs_up_current_save_and_keeps_both_versions(adventure):
         assert reader.read("00000001/main") == b"actuelle"
 
 
+def test_restore_includes_private_extdata_and_keeps_current_copy(adventure):
+    from app.services.azahar_save_actions import AzaharSaveActions
+    paths, entry, data = adventure
+    extra = data.parents[3] / "extdata" / "00000000" / "00001234" / "payload"
+    extra.parent.mkdir(parents=True)
+    extra.write_bytes(b"ancienne extdata")
+    actions = AzaharSaveActions(paths, entry, running_probe=lambda _: False)
+    archive = actions.backup()
+    extra.write_bytes(b"extdata actuelle")
+    actions.restore(archive.name, confirmed=True)
+    assert extra.read_bytes() == b"ancienne extdata"
+    safety = next(p for p in paths.backups.glob("azahar-x-*.zip") if p != archive)
+    with zipfile.ZipFile(safety) as reader:
+        assert reader.read("extdata/00000000/00001234/payload") == b"extdata actuelle"
+
+
+def test_old_backup_without_extdata_does_not_remove_current_extra(adventure):
+    from app.services.azahar_save_actions import AzaharSaveActions
+    paths, entry, data = adventure
+    actions = AzaharSaveActions(paths, entry, running_probe=lambda _: False)
+    archive = actions.backup()
+    extra = data.parents[3] / "extdata" / "00000000" / "00001234" / "payload"
+    extra.parent.mkdir(parents=True)
+    extra.write_bytes(b"preserved")
+    actions.restore(archive.name, confirmed=True)
+    assert extra.read_bytes() == b"preserved"
+
+
+def test_restore_rolls_back_save_and_extdata_if_extra_installation_fails(adventure, monkeypatch):
+    from app.services import azahar_save_actions
+    paths, entry, data = adventure
+    extra = data.parents[3] / "extdata" / "payload"
+    extra.parent.mkdir(parents=True)
+    extra.write_bytes(b"ancienne extdata")
+    actions = azahar_save_actions.AzaharSaveActions(paths, entry, running_probe=lambda _: False)
+    archive = actions.backup()
+    (data / "00000001" / "main").write_bytes(b"sauvegarde actuelle")
+    extra.write_bytes(b"extdata actuelle")
+    rename = azahar_save_actions.os.rename
+
+    def fail_extra(source, target):
+        if source.parent.name == "staged" and source.name == "extdata":
+            raise OSError("synthetic failure")
+        return rename(source, target)
+
+    monkeypatch.setattr(azahar_save_actions.os, "rename", fail_extra)
+    with pytest.raises(ValueError, match="rétablie"):
+        actions.restore(archive.name, confirmed=True)
+    assert (data / "00000001" / "main").read_bytes() == b"sauvegarde actuelle"
+    assert extra.read_bytes() == b"extdata actuelle"
+
+
 def test_rejects_archive_path_traversal_without_changing_save(adventure):
     from app.services.azahar_save_actions import AzaharSaveActions
     paths, entry, data = adventure

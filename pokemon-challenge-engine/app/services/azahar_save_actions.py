@@ -10,7 +10,7 @@ from uuid import uuid4
 import zipfile
 
 from app.services.adventure_lock import AdventureLock
-from app.services.azahar_save_backup import azahar_save_data_directory, backup_azahar_save
+from app.services.azahar_save_backup import azahar_extdata_directory, azahar_save_data_directory, backup_azahar_save
 from app.services.discovery_safety import file_signature, local_path
 from app.services.emulator_window_manager import EmulatorWindowManager
 from app.services.run_isolation_service import _regular
@@ -81,7 +81,7 @@ class AzaharSaveActions:
                                 or any(p in {"", ".", ".."} or p.rstrip(" .") != p or _reserved(p)
                                        for p in name.split("/"))
                                 or not (parts == ("00000001.metadata",) or
-                                        len(parts) >= 2 and parts[0] == "00000001")
+                                        len(parts) >= 2 and parts[0] in {"00000001", "extdata"})
                                 or item.is_dir() or item.flag_bits & 1
                                 or stat.S_IFMT(mode) not in {0, stat.S_IFREG}
                                 or name.casefold() in seen):
@@ -112,13 +112,16 @@ class AzaharSaveActions:
             safety = backup_azahar_save(self.paths, self.entry)
             moved, installed = [], []
             try:
-                for name in ("00000001", "00000001.metadata"):
-                    current, saved = local_path(data / name), local_path(recovery / name)
+                targets = [(name, local_path(data / name)) for name in ("00000001", "00000001.metadata")]
+                if (staged / "extdata").is_dir():
+                    targets.append(("extdata", azahar_extdata_directory(self.paths, self.entry)))
+                for name, current in targets:
+                    saved = local_path(recovery / name)
                     if current.exists():
                         os.rename(current, saved)
                         moved.append((saved, current))
-                for name in ("00000001", "00000001.metadata"):
-                    new, target = local_path(staged / name), local_path(data / name)
+                for name, target in targets:
+                    new = local_path(staged / name)
                     if new.exists():
                         os.rename(new, target)
                         installed.append((target, local_path(recovery / ("new-" + name))))

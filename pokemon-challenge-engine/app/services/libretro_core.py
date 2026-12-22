@@ -208,7 +208,7 @@ class LibretroCore:
         self._require_open()
         size = self._lib.retro_get_memory_size(1)
         address = self._lib.retro_get_memory_data(1)
-        if size != 48 or not address:
+        if size not in {16, 48} or not address:
             raise ValueError("Mémoire RTC incompatible ; données conservées.")
         return address, size
 
@@ -223,13 +223,23 @@ class LibretroCore:
         c.memmove(address, data, size)
 
     def sync_rtc(self):
-        self._rtc()
-        function = getattr(self._lib, "pce_sync_gb_rtc", None)
+        _, size = self._rtc()
+        function = getattr(self._lib, "pce_sync_gba_rtc" if size == 16 else "pce_sync_gb_rtc", None)
         if function is None:
             raise ValueError("Ce cœur ne peut pas synchroniser la RTC.")
         function.argtypes, function.restype = [], c.c_bool
         if not function():
             raise ValueError("Synchronisation RTC impossible ; données conservées.")
+
+    def prepare_gba_rtc(self, load_existing):
+        if type(load_existing) is not bool or self._rtc()[1] != 16:
+            raise ValueError("Préparation RTC GBA invalide.")
+        function = getattr(self._lib, "pce_prepare_gba_rtc", None)
+        if function is None:
+            raise ValueError("Ce cœur ne peut pas initialiser la RTC GBA.")
+        function.argtypes, function.restype = [c.c_bool], c.c_bool
+        if not function(load_existing):
+            raise ValueError("Initialisation RTC GBA impossible ; données conservées.")
 
     def close(self):
         global _active

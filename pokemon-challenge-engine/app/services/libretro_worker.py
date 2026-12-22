@@ -48,6 +48,8 @@ def _serve(connection, dll, rom, dll_sha256, rom_sha256):
                         result = core.load_rtc(value)
                     elif command == "sync_rtc":
                         result = core.sync_rtc()
+                    elif command == "prepare_gba_rtc":
+                        result = core.prepare_gba_rtc(value)
                     elif command == "close":
                         connection.send((request_id, True, None))
                         break
@@ -150,6 +152,9 @@ class LibretroWorker:
 
     def sync_rtc(self):
         return self._call("sync_rtc")
+
+    def prepare_gba_rtc(self, load_existing):
+        return self._call("prepare_gba_rtc", load_existing)
 
     def close(self):
         if self._closed:

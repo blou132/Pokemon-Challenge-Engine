@@ -9,6 +9,7 @@ from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from app.ui.libretro_display import LibretroDisplay
+from app.services.libretro_adventure import _rtc_game
 from app.services.xinput import XInput
 
 
@@ -137,7 +138,9 @@ class LibretroWorkspace(QWidget):
         self.back_button.clicked.connect(self.request_back)
         title.addWidget(self.back_button)
         title.addWidget(QLabel(run_name + " · " + game_name), 1)
-        title.addWidget(QLabel("mGBA · partie classique"))
+        entry = getattr(session, "entry", None)
+        title.addWidget(QLabel("mGBA · RTC expérimentale" if entry is not None and _rtc_game(entry)
+                               else "mGBA · partie classique"))
         outer.addLayout(title)
         columns = QHBoxLayout()
         controls = QLabel("COMMANDES\n\nFlèches : déplacements\nX : A · Z : B\nA : L · S : R\nEntrée : Start\nRetour arrière : Select\n\nManette XInput prise en charge")

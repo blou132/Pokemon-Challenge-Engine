@@ -1,0 +1,100 @@
+--- a/src/platform/libretro/libretro.c
++++ b/src/platform/libretro/libretro.c
+@@ -346,7 +346,7 @@
+ 	// On the off-hand chance that a core actually expects its buffers to be populated when
+ 	// you actually first get them, you're out of luck without workarounds. Yup, seriously.
+ 	// Here's that workaround, but really the API needs to be thrown out and rewritten.
+-	struct VFile* save = VFileFromMemory(savedata, SIZE_CART_FLASH1M);
++	struct VFile* save = VFileFromMemory(savedata, SIZE_CART_FLASH1M + 16);
+ 	if (!core->loadSave(core, save)) {
+ 		save->close(save);
+ 	}
+@@ -930,8 +930,8 @@
+ 	core->setPeripheral(core, mPERIPH_RUMBLE, &rumble);
+ 	core->setPeripheral(core, mPERIPH_ROTATION, &rotation);
+ 
+-	savedata = anonymousMemoryMap(SIZE_CART_FLASH1M);
+-	memset(savedata, 0xFF, SIZE_CART_FLASH1M);
++	savedata = anonymousMemoryMap(SIZE_CART_FLASH1M + 16);
++	memset(savedata, 0xFF, SIZE_CART_FLASH1M + 16);
+ 
+ 	_reloadSettings();
+ 	core->loadROM(core, rom);
+@@ -1008,7 +1008,7 @@
+ 	core->deinit(core);
+ 	mappedMemoryFree(data, dataSize);
+ 	data = 0;
+-	mappedMemoryFree(savedata, SIZE_CART_FLASH1M);
++	mappedMemoryFree(savedata, SIZE_CART_FLASH1M + 16);
+ 	savedata = 0;
+ }
+ 
+@@ -1136,6 +1136,11 @@
+ 		return savedata;
+ 	case RETRO_MEMORY_RTC:
+ 		switch (core->platform(core)) {
++#ifdef M_CORE_GBA
++		case mPLATFORM_GBA:
++			if (((struct GBA*) core->board)->memory.hw.devices & HW_RTC) return &((uint8_t*) savedata)[SIZE_CART_FLASH1M];
++			break;
++#endif
+ #ifdef M_CORE_GB
+ 		case mPLATFORM_GB:
+ 			switch (((struct GB*) core->board)->memory.mbcType) {
+@@ -1178,6 +1183,11 @@
+ 		break;
+ 	case RETRO_MEMORY_RTC:
+ 		switch (core->platform(core)) {
++#ifdef M_CORE_GBA
++		case mPLATFORM_GBA:
++			if (((struct GBA*) core->board)->memory.hw.devices & HW_RTC) return sizeof(struct GBASavedataRTCBuffer);
++			break;
++#endif
+ #ifdef M_CORE_GB
+ 		case mPLATFORM_GB:
+ 			switch (((struct GB*) core->board)->memory.mbcType) {
+@@ -1414,3 +1424,44 @@
+ 	UNUSED(source);
+ 	return gyroZ;
+ }
++
++RETRO_API bool pce_sync_gb_rtc(void) {
++#ifdef M_CORE_GB
++    if (!core || !savedata || core->platform(core) != mPLATFORM_GB) return false;
++    struct GB* gb = core->board;
++    if (gb->memory.mbcType != GB_MBC3_RTC) return false;
++    if (deferredSetup) _doDeferredSetup();
++    if (!gb->sramVf) return false;
++    GBMBCRTCWrite(gb);
++    return true;
++#else
++    return false;
++#endif
++}
++
++RETRO_API bool pce_prepare_gba_rtc(bool load_existing) {
++#ifdef M_CORE_GBA
++    if (!core || !savedata || core->platform(core) != mPLATFORM_GBA) return false;
++    if (deferredSetup) _doDeferredSetup();
++    struct GBA* gba = core->board;
++    struct GBASavedata* save = &gba->memory.savedata;
++    if (!(gba->memory.hw.devices & HW_RTC) || !save->vf || GBASavedataSize(save) != SIZE_CART_FLASH1M) return false;
++    if (load_existing) GBASavedataRTCRead(save);
++    return true;
++#else
++    return false;
++#endif
++}
++
++RETRO_API bool pce_sync_gba_rtc(void) {
++#ifdef M_CORE_GBA
++    if (!core || !savedata || core->platform(core) != mPLATFORM_GBA || deferredSetup) return false;
++    struct GBA* gba = core->board;
++    struct GBASavedata* save = &gba->memory.savedata;
++    if (!(gba->memory.hw.devices & HW_RTC) || !save->vf || GBASavedataSize(save) != SIZE_CART_FLASH1M) return false;
++    if (gba->memory.hw.rtc.lastLatch) GBASavedataRTCWrite(save);
++    return true;
++#else
++    return false;
++#endif
++}

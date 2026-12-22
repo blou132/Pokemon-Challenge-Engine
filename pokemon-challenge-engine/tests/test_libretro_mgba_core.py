@@ -36,6 +36,38 @@ def test_rtc_memory_access_and_sync_are_bounded():
         core.load_rtc(b"short")
 
 
+def test_gba_rtc_uses_distinct_sixteen_byte_clock_and_initialization():
+    import ctypes
+    import threading
+    from app.services.libretro_core import LibretroCore
+    data = ctypes.create_string_buffer(16)
+    calls = []
+
+    class Library:
+        def retro_get_memory_size(self, kind):
+            return 16 if kind == 1 else 0
+
+        def retro_get_memory_data(self, kind):
+            return ctypes.addressof(data) if kind == 1 else None
+
+        @staticmethod
+        def pce_prepare_gba_rtc(load):
+            calls.append(load)
+            return True
+
+        @staticmethod
+        def pce_sync_gba_rtc():
+            calls.append("sync")
+            return True
+
+    core = LibretroCore.__new__(LibretroCore)
+    core._closed, core._owner_thread, core._lib = False, threading.get_ident(), Library()
+    core.load_rtc(b"r" * 16)
+    core.prepare_gba_rtc(True)
+    core.sync_rtc()
+    assert core.read_rtc() == b"r" * 16 and calls == [True, "sync"]
+
+
 def test_custom_core_syncs_synthetic_rtc_without_changing_rom(tmp_path):
     import hashlib
     import struct
@@ -72,6 +104,24 @@ def test_custom_core_syncs_synthetic_rtc_without_changing_rom(tmp_path):
         worker.sync_rtc()
         resumed = struct.unpack("<10IQ", worker.read_rtc())
         assert resumed[1] == 1 and values[0] <= resumed[0] <= 35
+    assert rom.read_bytes() == data
+
+
+def test_custom_core_rejects_an_incomplete_gba_fixture(tmp_path):
+    import hashlib
+    from app.services.libretro_worker import LibretroWorker
+    from test_gba_identification import header
+    root = Path(__file__).resolve().parents[2]
+    dll = root / "runtime/mgba-libretro-0.10.5-pce-gba-rtc-build/mgba_libretro.dll"
+    if not dll.is_file():
+        pytest.skip("GBA RTC development core unavailable")
+    rom = tmp_path / "clock.gba"
+    data = bytearray(32768)
+    data[:256] = header(b"AXVF")
+    rom.write_bytes(data)
+    digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="refusé"):
+        LibretroWorker(dll, rom, dll_sha256=digest(dll), rom_sha256=digest(rom))
     assert rom.read_bytes() == data
 
 from test_gb_identification import gb_fixture

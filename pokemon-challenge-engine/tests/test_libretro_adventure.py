@@ -239,6 +239,91 @@ def test_rtc_native_selection_preserves_incompatible_legacy_save(adventure, tmp_
     assert libretro_adventure.find_native_for_run(paths, entry) == core
 
 
+def test_gba_rtc_save_keeps_sixteen_byte_suffix_and_prepares_after_load(adventure):
+    from app.services.libretro_adventure import LibretroAdventure
+    paths, entry = adventure
+    entry.game_id, entry.platform = "ruby", "Game Boy Advance"
+    rom = bytearray(paths.rom.read_bytes())
+    rom[0xac:0xb0] = b"AXVF"
+    paths.rom.write_bytes(rom)
+
+    class GbaRtcWorker(Worker):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.ram, self.rtc, self.prepared = b"\xff" * 131072, b"\xff" * 16, []
+
+        def read_rtc(self):
+            return self.rtc
+
+        def load_rtc(self, value):
+            self.rtc = value
+
+        def prepare_gba_rtc(self, existing):
+            self.prepared.append((existing, self.rtc))
+
+        def sync_rtc(self):
+            self.rtc = b"s" * 16
+
+    save = paths.saves / "ruby.sav"
+    save.write_bytes(b"a" * 131072 + b"b" * 16)
+    session = LibretroAdventure(paths, entry, "unused", "0" * 64, worker_factory=GbaRtcWorker,
+                                 running_probe=lambda _: False)
+    worker = session.start()
+    assert worker.ram == b"a" * 131072 and worker.prepared == [(True, b"b" * 16)]
+    worker.ram = b"c" * 131072
+    session.flush()
+    assert save.read_bytes() == b"c" * 131072 + b"s" * 16
+    session.close()
+
+
+def test_gba_rtc_selection_preserves_legacy_save_without_suffix(adventure, tmp_path, monkeypatch):
+    import hashlib
+    from app.services import libretro_adventure
+    paths, entry = adventure
+    entry.game_id, entry.platform = "ruby", "Game Boy Advance"
+    rom = bytearray(paths.rom.read_bytes())
+    rom[0xac:0xb0] = b"AXVF"
+    paths.rom.write_bytes(rom)
+    core = tmp_path / "gba-rtc.dll"
+    core.write_bytes(b"gba rtc core")
+    monkeypatch.setattr(libretro_adventure, "_gba_rtc_candidates", lambda: (core,))
+    monkeypatch.setattr(libretro_adventure, "GBA_RTC_NATIVE_SHA256", hashlib.sha256(b"gba rtc core").hexdigest())
+    save = paths.saves / "ruby.sav"
+    save.write_bytes(b"a" * 131072)
+    assert libretro_adventure.find_native_for_run(paths, entry) is None
+    assert save.read_bytes() == b"a" * 131072
+    save.write_bytes(b"a" * (131072 + 16))
+    assert libretro_adventure.find_native_for_run(paths, entry) == core
+
+
+def test_gba_rtc_does_not_load_an_erased_clock_suffix(adventure):
+    from app.services.libretro_adventure import LibretroAdventure
+    paths, entry = adventure
+    entry.game_id, entry.platform = "ruby", "Game Boy Advance"
+    rom = bytearray(paths.rom.read_bytes())
+    rom[0xac:0xb0] = b"AXVF"
+    paths.rom.write_bytes(rom)
+
+    class GbaRtcWorker(Worker):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.ram, self.rtc, self.prepared = b"\xff" * 131072, b"\xff" * 16, []
+
+        def read_rtc(self): return self.rtc
+        def load_rtc(self, value): self.rtc = value
+        def prepare_gba_rtc(self, existing): self.prepared.append(existing)
+        def sync_rtc(self): pass
+
+    save = paths.saves / "ruby.sav"
+    save.write_bytes(b"a" * 131072 + b"\xff" * 16)
+    session = LibretroAdventure(paths, entry, "unused", "0" * 64, worker_factory=GbaRtcWorker,
+                                 running_probe=lambda _: False)
+    worker = session.start()
+    assert worker.prepared == [False]
+    session.close()
+    assert save.read_bytes() == b"a" * 131072 + b"\xff" * 16
+
+
 def test_session_records_progress_on_start_and_close(adventure):
     from app.services.libretro_adventure import LibretroAdventure
     paths, entry = adventure

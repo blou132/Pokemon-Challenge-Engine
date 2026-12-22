@@ -264,7 +264,7 @@ def test_azahar_library_enables_experimental_creation_and_reprise(qt_app, catalo
 def test_main_window_creates_and_opens_mgba_adventure(qt_app, catalog, tmp_path, monkeypatch):
     from hashlib import sha256
     from pathlib import Path
-    from app.services import mgba_runtime, mgba_session
+    from app.services import libretro_adventure, mgba_runtime, mgba_session
     from app.services.rom_library_service import RomLibraryService
     from app.ui import mgba_workspace
     from app.ui.main_window import MainWindow
@@ -281,6 +281,7 @@ def test_main_window_creates_and_opens_mgba_adventure(qt_app, catalog, tmp_path,
 
     component = tmp_path / "mGBA.exe"
     component.write_bytes(b"synthetic executable")
+    monkeypatch.setattr(libretro_adventure, "find_native_for_run", lambda *_: None)
     monkeypatch.setattr(mgba_runtime, "VERIFIED_EXECUTABLE_SHA256", sha256(component.read_bytes()).hexdigest())
     monkeypatch.setattr(mgba_runtime, "find_installation", lambda _: component)
 

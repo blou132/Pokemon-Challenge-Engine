@@ -21,10 +21,16 @@ from app.services.save_manager_service import SaveManagerService
 
 NATIVE_SHA256 = "f15991ccbffcc85c3e8de27d0d8af4ff08f7df0d62ca39416ac4d9a4e5589081"
 RTC_NATIVE_SHA256 = "1edbf94b736c675e557c3b0958b7e7e9d391c9748fb68ea93a4f01b2ca5db72c"
+GBA_RTC_NATIVE_SHA256 = "eec7b479efc5b7e0274a71b03a18bcc7085fb042306e36bda8a8e37211492179"
 
 
 def _rtc_game(entry):
-    return entry.platform == "Game Boy Color" and entry.game_id in {"gold", "silver", "crystal"}
+    return ((entry.platform == "Game Boy Color" and entry.game_id in {"gold", "silver", "crystal"})
+            or _gba_rtc_game(entry))
+
+
+def _gba_rtc_game(entry):
+    return entry.platform == "Game Boy Advance" and entry.game_id in {"ruby", "sapphire", "emerald"}
 
 
 def _rtc_candidates():
@@ -34,7 +40,16 @@ def _rtc_candidates():
     return (root / "runtime" / "mgba-libretro-0.10.5-pce-rtc-build" / "mgba_libretro.dll",)
 
 
+def _gba_rtc_candidates():
+    if getattr(sys, "frozen", False):
+        return (Path(sys.executable).parent / "third-party" / "mGBA" / "mgba_libretro_gba_rtc.dll",)
+    root = Path(__file__).resolve().parents[3]
+    return (root / "runtime" / "mgba-libretro-0.10.5-pce-gba-rtc-build" / "mgba_libretro.dll",)
+
+
 def native_sha256_for_entry(entry):
+    if _gba_rtc_game(entry):
+        return GBA_RTC_NATIVE_SHA256
     return RTC_NATIVE_SHA256 if _rtc_game(entry) else NATIVE_SHA256
 
 
@@ -46,9 +61,9 @@ def _native_candidates():
 
 
 def _supported(paths, entry):
-    gba_game = entry.platform == "Game Boy Advance" and entry.game_id in {"firered", "leafgreen"}
+    gba_game = entry.platform == "Game Boy Advance" and entry.game_id in {"firered", "leafgreen", "ruby", "sapphire", "emerald"}
     gb_game = entry.platform == "Game Boy" and entry.game_id in {"red", "blue", "yellow"}
-    rtc_game = _rtc_game(entry)
+    rtc_game = _rtc_game(entry) and not _gba_rtc_game(entry)
     if not (gba_game or gb_game or rtc_game):
         return False
     with _regular(paths.rom).open("rb") as source:
@@ -62,7 +77,8 @@ def _supported(paths, entry):
         if gba_game:
             source.seek(0xac)
             code = source.read(4)
-            return (len(code) == 4 and code[:3] == {"firered": b"BPR", "leafgreen": b"BPG"}[entry.game_id]
+            return (len(code) == 4 and code[:3] == {"firered": b"BPR", "leafgreen": b"BPG", "ruby": b"AXV",
+                                                    "sapphire": b"AXP", "emerald": b"BPE"}[entry.game_id]
                     and code[3:] in b"FEDISJ")
     return False
 
@@ -72,13 +88,15 @@ def find_native_for_run(paths, entry):
         return None
     if _rtc_game(entry):
         save = local_path(paths.saves / (entry.game_id + ".sav"))
-        if save.exists() and _regular(save).stat().st_size != 32768 + 48:
+        expected = 131072 + 16 if _gba_rtc_game(entry) else 32768 + 48
+        if save.exists() and _regular(save).stat().st_size != expected:
             return None
-    if entry.platform == "Game Boy Advance":
+    elif entry.platform == "Game Boy Advance":
         save = local_path(paths.saves / (entry.game_id + ".sav"))
         if save.exists() and _regular(save).stat().st_size != 128 * 1024:
             return None
-    for candidate in (_rtc_candidates() if _rtc_game(entry) else _native_candidates()):
+    candidates = _gba_rtc_candidates() if _gba_rtc_game(entry) else (_rtc_candidates() if _rtc_game(entry) else _native_candidates())
+    for candidate in candidates:
         try:
             component = _regular(local_path(candidate))
             if file_hash(component) == native_sha256_for_entry(entry):
@@ -122,7 +140,8 @@ class LibretroAdventure:
                 raise ValueError("Mémoire de sauvegarde GBA incompatible ; données conservées.")
             if _rtc_game(self.entry):
                 self._rtc_size = len(self.worker.read_rtc())
-                if self._rtc_size != 48 or len(self.worker.read_battery_ram()) != 32768:
+                sizes = (16, 131072) if _gba_rtc_game(self.entry) else (48, 32768)
+                if (self._rtc_size, len(self.worker.read_battery_ram())) != sizes:
                     raise ValueError("Horloge de cartouche incompatible ; données conservées.")
             if self.save.exists():
                 _regular(self.save)
@@ -140,6 +159,8 @@ class LibretroAdventure:
                 self._signature, self._saved = before, data
             else:
                 self._saved = self.worker.read_battery_ram() + (self.worker.read_rtc() if self._rtc_size else b"")
+            if _gba_rtc_game(self.entry):
+                self.worker.prepare_gba_rtc(self._signature is not None and self.worker.read_rtc() != b"\xff" * 16)
             if self.progress is not None:
                 try:
                     self.progress.start()

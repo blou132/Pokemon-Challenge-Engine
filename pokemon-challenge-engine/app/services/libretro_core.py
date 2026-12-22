@@ -204,6 +204,33 @@ class LibretroCore:
         if size:
             c.memmove(address, data, size)
 
+    def _rtc(self):
+        self._require_open()
+        size = self._lib.retro_get_memory_size(1)
+        address = self._lib.retro_get_memory_data(1)
+        if size != 48 or not address:
+            raise ValueError("Mémoire RTC incompatible ; données conservées.")
+        return address, size
+
+    def read_rtc(self):
+        address, size = self._rtc()
+        return c.string_at(address, size)
+
+    def load_rtc(self, data):
+        address, size = self._rtc()
+        if not isinstance(data, bytes) or len(data) != size:
+            raise ValueError("Taille RTC incompatible ; données conservées.")
+        c.memmove(address, data, size)
+
+    def sync_rtc(self):
+        self._rtc()
+        function = getattr(self._lib, "pce_sync_gb_rtc", None)
+        if function is None:
+            raise ValueError("Ce cœur ne peut pas synchroniser la RTC.")
+        function.argtypes, function.restype = [], c.c_bool
+        if not function():
+            raise ValueError("Synchronisation RTC impossible ; données conservées.")
+
     def close(self):
         global _active
         if self._closed:

@@ -42,6 +42,12 @@ def _serve(connection, dll, rom, dll_sha256, rom_sha256):
                         result = core.read_battery_ram()
                     elif command == "load_battery_ram":
                         result = core.load_battery_ram(value)
+                    elif command == "read_rtc":
+                        result = core.read_rtc()
+                    elif command == "load_rtc":
+                        result = core.load_rtc(value)
+                    elif command == "sync_rtc":
+                        result = core.sync_rtc()
                     elif command == "close":
                         connection.send((request_id, True, None))
                         break
@@ -135,6 +141,15 @@ class LibretroWorker:
 
     def load_battery_ram(self, data):
         return self._call("load_battery_ram", data)
+
+    def read_rtc(self):
+        return self._call("read_rtc")
+
+    def load_rtc(self, data):
+        return self._call("load_rtc", data)
+
+    def sync_rtc(self):
+        return self._call("sync_rtc")
 
     def close(self):
         if self._closed:

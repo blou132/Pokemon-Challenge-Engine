@@ -1,0 +1,20 @@
+--- a/src/platform/libretro/libretro.c
++++ b/src/platform/libretro/libretro.c
+@@ -1414,3 +1414,17 @@
+ 	UNUSED(source);
+ 	return gyroZ;
+ }
++
++RETRO_API bool pce_sync_gb_rtc(void) {
++#ifdef M_CORE_GB
++    if (!core || !savedata || core->platform(core) != mPLATFORM_GB) return false;
++    struct GB* gb = core->board;
++    if (gb->memory.mbcType != GB_MBC3_RTC) return false;
++    if (deferredSetup) _doDeferredSetup();
++    if (!gb->sramVf) return false;
++    GBMBCRTCWrite(gb);
++    return true;
++#else
++    return false;
++#endif
++}

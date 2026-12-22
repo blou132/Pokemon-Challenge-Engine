@@ -20,6 +20,22 @@ from app.services.run_isolation_service import _regular
 from app.services.save_manager_service import SaveManagerService
 
 NATIVE_SHA256 = "f15991ccbffcc85c3e8de27d0d8af4ff08f7df0d62ca39416ac4d9a4e5589081"
+RTC_NATIVE_SHA256 = "1edbf94b736c675e557c3b0958b7e7e9d391c9748fb68ea93a4f01b2ca5db72c"
+
+
+def _rtc_game(entry):
+    return entry.platform == "Game Boy Color" and entry.game_id in {"gold", "silver", "crystal"}
+
+
+def _rtc_candidates():
+    if getattr(sys, "frozen", False):
+        return (Path(sys.executable).parent / "third-party" / "mGBA" / "mgba_libretro_rtc.dll",)
+    root = Path(__file__).resolve().parents[3]
+    return (root / "runtime" / "mgba-libretro-0.10.5-pce-rtc-build" / "mgba_libretro.dll",)
+
+
+def native_sha256_for_entry(entry):
+    return RTC_NATIVE_SHA256 if _rtc_game(entry) else NATIVE_SHA256
 
 
 def _native_candidates():
@@ -32,12 +48,17 @@ def _native_candidates():
 def _supported(paths, entry):
     gba_game = entry.platform == "Game Boy Advance" and entry.game_id in {"firered", "leafgreen"}
     gb_game = entry.platform == "Game Boy" and entry.game_id in {"red", "blue", "yellow"}
-    if not (gba_game or gb_game):
+    rtc_game = _rtc_game(entry)
+    if not (gba_game or gb_game or rtc_game):
         return False
     with _regular(paths.rom).open("rb") as source:
         if gb_game:
             source.seek(0x147)
             return source.read(1) == b"\x1b"
+        if rtc_game:
+            source.seek(0x147)
+            cartridge = source.read(3)
+            return len(cartridge) == 3 and cartridge[0] == 0x10 and cartridge[2] == 3
         if gba_game:
             source.seek(0xac)
             code = source.read(4)
@@ -49,14 +70,18 @@ def _supported(paths, entry):
 def find_native_for_run(paths, entry):
     if not _supported(paths, entry):
         return None
+    if _rtc_game(entry):
+        save = local_path(paths.saves / (entry.game_id + ".sav"))
+        if save.exists() and _regular(save).stat().st_size != 32768 + 48:
+            return None
     if entry.platform == "Game Boy Advance":
         save = local_path(paths.saves / (entry.game_id + ".sav"))
         if save.exists() and _regular(save).stat().st_size != 128 * 1024:
             return None
-    for candidate in _native_candidates():
+    for candidate in (_rtc_candidates() if _rtc_game(entry) else _native_candidates()):
         try:
             component = _regular(local_path(candidate))
-            if file_hash(component) == NATIVE_SHA256:
+            if file_hash(component) == native_sha256_for_entry(entry):
                 return component
         except (OSError, ValueError):
             continue
@@ -79,6 +104,7 @@ class LibretroAdventure:
         self.progress_error = ""
         self._progress_started = False
         self.state_unsafe = False
+        self._rtc_size = 0
 
     def start(self):
         if self.worker is not None:
@@ -94,16 +120,26 @@ class LibretroAdventure:
                                               rom_sha256=self.entry.sha256)
             if self.entry.platform == "Game Boy Advance" and len(self.worker.read_battery_ram()) != 128 * 1024:
                 raise ValueError("Mémoire de sauvegarde GBA incompatible ; données conservées.")
+            if _rtc_game(self.entry):
+                self._rtc_size = len(self.worker.read_rtc())
+                if self._rtc_size != 48 or len(self.worker.read_battery_ram()) != 32768:
+                    raise ValueError("Horloge de cartouche incompatible ; données conservées.")
             if self.save.exists():
                 _regular(self.save)
                 before = file_signature(self.save)
                 data = self.save.read_bytes()
                 if file_signature(self.save) != before:
                     raise ValueError("La sauvegarde a été modifiée pendant sa lecture.")
-                self.worker.load_battery_ram(data)
+                if self._rtc_size:
+                    if len(data) != len(self.worker.read_battery_ram()) + self._rtc_size:
+                        raise ValueError("Taille de sauvegarde RTC incompatible ; données conservées.")
+                    self.worker.load_battery_ram(data[:-self._rtc_size])
+                    self.worker.load_rtc(data[-self._rtc_size:])
+                else:
+                    self.worker.load_battery_ram(data)
                 self._signature, self._saved = before, data
             else:
-                self._saved = self.worker.read_battery_ram()
+                self._saved = self.worker.read_battery_ram() + (self.worker.read_rtc() if self._rtc_size else b"")
             if self.progress is not None:
                 try:
                     self.progress.start()
@@ -123,7 +159,9 @@ class LibretroAdventure:
             raise ValueError("Session non démarrée.")
         if self.state_unsafe:
             raise ValueError("Sauvegarde suspendue : état du cœur incertain.")
-        data = self.worker.read_battery_ram()
+        if self._rtc_size:
+            self.worker.sync_rtc()
+        data = self.worker.read_battery_ram() + (self.worker.read_rtc() if self._rtc_size else b"")
         if data == self._saved:
             return False
         if not isinstance(data, bytes) or not data or len(data) != len(self._saved):

@@ -514,7 +514,7 @@ class MainWindow(QMainWindow):
         from app.services.mgba_context import context_for_run
         from app.services.mgba_runtime import find_installation
         from app.services.mgba_session import MgbaSession
-        from app.services.libretro_adventure import LibretroAdventure, NATIVE_SHA256, find_native_for_run
+        from app.services.libretro_adventure import LibretroAdventure, find_native_for_run, native_sha256_for_entry
         from app.ui.mgba_workspace import MgbaWorkspace
         try:
             game = self.catalog.games.get(run.game_id)
@@ -523,7 +523,7 @@ class MainWindow(QMainWindow):
             native = find_native_for_run(paths, entry)
             if native is not None:
                 from app.ui.libretro_workspace import LibretroWorkspace
-                session = LibretroAdventure(paths, entry, native, NATIVE_SHA256,
+                session = LibretroAdventure(paths, entry, native, native_sha256_for_entry(entry),
                                              progress=MgbaProgress(self.runs, run.run_id))
                 workspace_type = LibretroWorkspace
             else:

@@ -78,9 +78,11 @@ La page de sauvegardes permet maintenant de lister, créer et restaurer les back
 
 Un essai de lancement Azahar avec un chemin Windows étendu a démarré puis fermé le processus de validation, mais le journal utilisait encore des noms courts. Cet essai ne démontre donc pas une solution indépendante des alias courts ; il faut poursuivre la recherche sans déplacer les anciennes aventures.
 
+Une extension locale de mGBA 0.10.5 expose la synchronisation RTC déjà fournie par le moteur ; sa modification source est conservée dans `packaging/windows/mgba-libretro-rtc.patch`. Un cœur distinct est utilisé pour ne pas rendre incompatibles les états créés avec le précédent cœur natif. Le parcours est activé pour Or, Argent et Cristal uniquement avec cette DLL épinglée ; une ancienne sauvegarde dont la taille n'est pas de 32 768 + 48 octets reste sur le parcours historique. Un test synthétique vérifie le temps écoulé et une réouverture ; les trois jeux personnels, sur des copies de validation, ont produit des images et de l'audio et rechargé leurs données de sauvegarde et d'horloge synthétiques. Rapport local : `runtime/v06-rtc-native-real-ae933a3bc8904d73ae493ccfffc2ed7b/report.json`. La sauvegarde en jeu et le comportement de l'horloge sur une partie réelle restent à valider. La DLL construite localement n'est pas distribuée ; sa reproduction et les obligations de licence restent à traiter. Les 107 tests ciblés des parcours mGBA, des sessions et des sauvegardes ont réussi.
+
 ## Checklist unique de finalisation V0.6
 
-- [ ] mGBA : persistance RTC compatible avec les sauvegardes historiques, autres jeux GBC/GBA, commandes et essais complets en jeu ; conserver le parcours historique tant que nécessaire.
+- [ ] mGBA : valider en jeu les états et la RTC GBC, traiter les GBA à horloge et les sauvegardes historiques de formats différents ; conserver le parcours historique tant que nécessaire.
 - [ ] Azahar : chemin long sans dépendance exclusive aux alias courts, tactile, commandes et paramètres ; sauvegardes, restauration et données supplémentaires à valider en jeu.
 - [ ] Project64 : adaptateur complet, isolation des instances et essais de rendu, commandes et sauvegardes.
 - [ ] Dolphin, Cemu, Eden et Eden NX2 : adaptateurs, isolation et capacités réelles ; la compatibilité Switch 2 reste expérimentale et non validée.

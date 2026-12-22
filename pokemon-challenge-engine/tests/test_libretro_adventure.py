@@ -180,6 +180,65 @@ def test_gba_battery_data_survives_close_and_reopen(adventure):
     assert paths.rom.read_bytes() == rom
 
 
+def test_rtc_save_preserves_the_native_ram_and_clock_suffix(adventure):
+    from app.services.libretro_adventure import LibretroAdventure
+    paths, entry = adventure
+    entry.game_id, entry.platform = "gold", "Game Boy Color"
+    rom = bytearray(paths.rom.read_bytes())
+    rom[0x147], rom[0x149] = 0x10, 3
+    paths.rom.write_bytes(rom)
+
+    class RtcWorker(Worker):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.ram = b"\xff" * 32768
+            self.rtc = b"r" * 48
+            self.synchronized = 0
+
+        def read_rtc(self):
+            return self.rtc
+
+        def load_rtc(self, value):
+            self.rtc = value
+
+        def sync_rtc(self):
+            self.synchronized += 1
+            self.rtc = b"s" * 48
+
+    save = paths.saves / "gold.sav"
+    save.write_bytes(b"a" * 32768 + b"b" * 48)
+    session = LibretroAdventure(paths, entry, "unused", "0" * 64, worker_factory=RtcWorker,
+                                 running_probe=lambda _: False)
+    worker = session.start()
+    assert worker.ram == b"a" * 32768 and worker.rtc == b"b" * 48
+    worker.ram = b"c" * 32768
+    session.flush()
+    assert worker.synchronized == 1
+    assert save.read_bytes() == b"c" * 32768 + b"s" * 48
+    assert any(p.read_bytes() == b"a" * 32768 + b"b" * 48 for p in paths.backups.glob("*.sav"))
+    session.close()
+
+
+def test_rtc_native_selection_preserves_incompatible_legacy_save(adventure, tmp_path, monkeypatch):
+    import hashlib
+    from app.services import libretro_adventure
+    paths, entry = adventure
+    entry.game_id, entry.platform = "gold", "Game Boy Color"
+    rom = bytearray(paths.rom.read_bytes())
+    rom[0x147], rom[0x149] = 0x10, 3
+    paths.rom.write_bytes(rom)
+    core = tmp_path / "rtc.dll"
+    core.write_bytes(b"rtc core")
+    monkeypatch.setattr(libretro_adventure, "_rtc_candidates", lambda: (core,))
+    monkeypatch.setattr(libretro_adventure, "RTC_NATIVE_SHA256", hashlib.sha256(b"rtc core").hexdigest())
+    save = paths.saves / "gold.sav"
+    save.write_bytes(b"a" * 32768)
+    assert libretro_adventure.find_native_for_run(paths, entry) is None
+    assert save.read_bytes() == b"a" * 32768
+    save.write_bytes(b"a" * (32768 + 48))
+    assert libretro_adventure.find_native_for_run(paths, entry) == core
+
+
 def test_session_records_progress_on_start_and_close(adventure):
     from app.services.libretro_adventure import LibretroAdventure
     paths, entry = adventure

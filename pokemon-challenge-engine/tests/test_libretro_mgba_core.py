@@ -9,6 +9,71 @@ import threading
 
 import pytest
 
+
+def test_rtc_memory_access_and_sync_are_bounded():
+    import ctypes
+    import threading
+    from app.services.libretro_core import LibretroCore
+    data = ctypes.create_string_buffer(48)
+
+    class Library:
+        def retro_get_memory_size(self, kind):
+            return 48 if kind == 1 else 0
+
+        def retro_get_memory_data(self, kind):
+            return ctypes.addressof(data) if kind == 1 else None
+
+        @staticmethod
+        def pce_sync_gb_rtc():
+            return True
+
+    core = LibretroCore.__new__(LibretroCore)
+    core._closed, core._owner_thread, core._lib = False, threading.get_ident(), Library()
+    core.load_rtc(b"a" * 48)
+    assert core.read_rtc() == b"a" * 48
+    core.sync_rtc()
+    with pytest.raises(ValueError):
+        core.load_rtc(b"short")
+
+
+def test_custom_core_syncs_synthetic_rtc_without_changing_rom(tmp_path):
+    import hashlib
+    import struct
+    import time
+    from app.services.libretro_worker import LibretroWorker
+    root = Path(__file__).resolve().parents[2]
+    dll = root / "runtime/mgba-libretro-0.10.5-pce-rtc-build/mgba_libretro.dll"
+    if not dll.is_file():
+        pytest.skip("RTC development core unavailable")
+    rom = tmp_path / "clock.gbc"
+    data = bytearray(gb_fixture(b"POKEMON GOLD"))
+    data[0x100:0x104] = bytes.fromhex("00c35001")
+    data[0x150:0x152] = bytes.fromhex("18fe")  # The cartridge does not write RTC registers.
+    data[0x147], data[0x149] = 0x10, 3
+    data[0x14d] = (-sum(data[0x134:0x14d]) - 25) & 255
+    rom.write_bytes(data)
+    digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+    with LibretroWorker(dll, rom, dll_sha256=digest(dll), rom_sha256=digest(rom)) as worker:
+        assert len(worker.read_battery_ram()) == 32768
+        assert len(worker.read_rtc()) == 48
+        rtc = struct.pack("<10IQ", 10, 0, 0, 0, 0, 10, 0, 0, 0, 0, int(time.time()) - 70)
+        worker.load_rtc(rtc)
+        worker.step(frozenset())
+        worker.sync_rtc()
+        result = worker.read_rtc()
+        assert len(result) == 48 and result != b"\xff" * 48
+        values = struct.unpack("<10IQ", result)
+        assert 20 <= values[0] <= 30 and values[1] == 1 and values[5] == 10
+        ram = worker.read_battery_ram()
+    with LibretroWorker(dll, rom, dll_sha256=digest(dll), rom_sha256=digest(rom)) as worker:
+        worker.load_battery_ram(ram)
+        worker.load_rtc(result)
+        worker.step(frozenset())
+        worker.sync_rtc()
+        resumed = struct.unpack("<10IQ", worker.read_rtc())
+        assert resumed[1] == 1 and values[0] <= resumed[0] <= 35
+    assert rom.read_bytes() == data
+
 from test_gb_identification import gb_fixture
 
 

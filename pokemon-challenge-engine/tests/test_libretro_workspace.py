@@ -71,6 +71,12 @@ def test_workspace_runs_frames_accepts_buttons_and_closes_session():
         app.processEvents()
         time.sleep(0.005)
     assert frozenset({"a"}) in session.worker.buttons
+    page._set_gamepad_buttons(frozenset({"b"}))
+    while frozenset({"a", "b"}) not in session.worker.buttons and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.005)
+    assert frozenset({"a", "b"}) in session.worker.buttons
+    page._set_gamepad_buttons(frozenset())
     page.save_state_button.click()
     page.load_state_button.click()
     while len(session.actions) < 2 and time.monotonic() < deadline:

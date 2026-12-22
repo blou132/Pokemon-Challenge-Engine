@@ -4,11 +4,12 @@ import queue
 import threading
 import time
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import QThread, QTimer, Signal
 from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from app.ui.libretro_display import LibretroDisplay
+from app.services.xinput import XInput
 
 
 class _CoreThread(QThread):
@@ -124,6 +125,11 @@ class LibretroWorkspace(QWidget):
         self.thread.status.connect(self.status_message)
         self.thread.finished.connect(self._finished)
         self.audio_factory, self.audio = audio_factory, None
+        self._keyboard_buttons = self._gamepad_buttons = frozenset()
+        self.gamepad = XInput()
+        self.gamepad_timer = QTimer(self)
+        self.gamepad_timer.setInterval(33)
+        self.gamepad_timer.timeout.connect(self._poll_gamepad)
         self._started = self._return_pending = False
         outer = QVBoxLayout(self)
         title = QHBoxLayout()
@@ -134,11 +140,11 @@ class LibretroWorkspace(QWidget):
         title.addWidget(QLabel("mGBA · partie classique"))
         outer.addLayout(title)
         columns = QHBoxLayout()
-        controls = QLabel("COMMANDES\n\nFlèches : déplacements\nX : A · Z : B\nEntrée : Start\nRetour arrière : Select")
+        controls = QLabel("COMMANDES\n\nFlèches : déplacements\nX : A · Z : B\nEntrée : Start\nRetour arrière : Select\n\nManette XInput prise en charge")
         controls.setWordWrap(True)
         columns.addWidget(controls)
         self.display = LibretroDisplay()
-        self.display.buttons_changed.connect(self.thread.set_buttons)
+        self.display.buttons_changed.connect(self._set_keyboard_buttons)
         columns.addWidget(self.display, 1)
         details = QLabel("AVENTURE\n\nPartie classique. Le suivi automatique des challenges n'est pas disponible pour ce jeu.")
         details.setWordWrap(True)
@@ -176,6 +182,20 @@ class LibretroWorkspace(QWidget):
         self.status_label.setText("Jeu en cours · cliquez sur l'écran pour utiliser le clavier."
                                   if self.audio else "Jeu en cours · sortie audio indisponible.")
         self.display.setFocus()
+        self.gamepad_timer.start()
+
+    def _set_keyboard_buttons(self, buttons):
+        self._keyboard_buttons = buttons
+        self.thread.set_buttons(self._keyboard_buttons | self._gamepad_buttons)
+
+    def _set_gamepad_buttons(self, buttons):
+        self._gamepad_buttons = buttons
+        self.thread.set_buttons(self._keyboard_buttons | self._gamepad_buttons)
+
+    def _poll_gamepad(self):
+        buttons = self.gamepad.poll() if self.isVisible() and self.window().isActiveWindow() else frozenset()
+        if buttons != self._gamepad_buttons:
+            self._set_gamepad_buttons(buttons)
 
     def _frame(self, frame):
         self.display.set_frame(frame)
@@ -203,6 +223,8 @@ class LibretroWorkspace(QWidget):
             self.status_label.setText("Attendez la fin des opérations en cours.")
 
     def _finished(self):
+        self.gamepad_timer.stop()
+        self._set_gamepad_buttons(frozenset())
         if self.audio:
             self.audio[0].stop()
             self.audio = None

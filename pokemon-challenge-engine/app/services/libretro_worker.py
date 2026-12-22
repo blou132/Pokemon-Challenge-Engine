@@ -71,6 +71,7 @@ class LibretroWorker:
         self._timeout = timeout
         self._closed = False
         self._closing = False
+        self._close_acknowledged = False
         self._request_id = 0
         context = multiprocessing.get_context("spawn")
         self._connection, child = context.Pipe()
@@ -138,9 +139,18 @@ class LibretroWorker:
     def close(self):
         if self._closed:
             return
+        if threading.get_ident() != self._owner_thread:
+            raise ValueError("Session utilisée depuis un autre thread.")
         if not self._closing:
-            self._call("close")
+            self._request_id += 1
+            try:
+                self._connection.send((self._request_id, "close", None))
+            except (BrokenPipeError, EOFError, OSError) as exc:
+                raise ValueError("Le processus du cœur s'est arrêté.") from exc
             self._closing = True
+        if not self._close_acknowledged:
+            self._receive(self._request_id)
+            self._close_acknowledged = True
         self._process.join(timeout=self._timeout)
         if self._process.is_alive():
             raise ValueError("Fermeture du cœur en attente ; session conservée.")

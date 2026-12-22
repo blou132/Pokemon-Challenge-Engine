@@ -38,6 +38,48 @@ def test_worker_discards_late_response_after_timeout():
     assert worker.save_state() == b"new state"
 
 
+def test_worker_close_retries_wait_without_sending_close_twice():
+    from app.services.libretro_worker import LibretroWorker
+
+    class Connection:
+        sent = []
+        ready = False
+
+        def send(self, message):
+            self.sent.append(message)
+
+        def poll(self, timeout):
+            return self.ready
+
+        def recv(self):
+            return (1, True, None)
+
+        def close(self):
+            pass
+
+    class Process:
+        exitcode = 0
+
+        def join(self, timeout):
+            pass
+
+        def is_alive(self):
+            return False
+
+    worker = LibretroWorker.__new__(LibretroWorker)
+    worker._connection, worker._process = Connection(), Process()
+    worker._owner_thread = threading.get_ident()
+    worker._closed = worker._closing = worker._close_acknowledged = False
+    worker._timeout = 0.01
+    worker._request_id = 0
+    with pytest.raises(ValueError, match="répond pas"):
+        worker.close()
+    worker._connection.ready = True
+    worker.close()
+    assert worker._connection.sent == [(1, "close", None)]
+    assert worker._closed
+
+
 def test_native_mgba_core_renders_audio_and_serializes_in_isolated_process(tmp_path):
     root = Path(__file__).resolve().parents[2]
     dll = Path(os.environ.get("PCE_TEST_MGBA_LIBRETRO", root / "runtime/mgba-libretro-0.10.5-build/mgba_libretro.dll"))

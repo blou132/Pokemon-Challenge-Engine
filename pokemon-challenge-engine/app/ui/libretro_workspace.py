@@ -1,5 +1,6 @@
 """Native software display, audio and keyboard for a locked GB adventure."""
 
+import queue
 import threading
 import time
 
@@ -15,6 +16,7 @@ class _CoreThread(QThread):
     frame = Signal(object)
     samples = Signal(bytes)
     problem = Signal(str)
+    status = Signal(str)
 
     def __init__(self, session, parent=None):
         super().__init__(parent)
@@ -22,6 +24,7 @@ class _CoreThread(QThread):
         self.stop_requested = threading.Event()
         self._input_lock = threading.Lock()
         self._buttons = frozenset()
+        self.commands = queue.Queue(maxsize=8)
         self.completed = False
 
     def set_buttons(self, buttons):
@@ -49,6 +52,23 @@ class _CoreThread(QThread):
                 if paused:
                     self.stop_requested.wait(0.1)
                     continue
+                try:
+                    command = self.commands.get_nowait()
+                except queue.Empty:
+                    command = None
+                if command:
+                    try:
+                        if command == "save":
+                            self.session.save_state()
+                            self.status.emit("État enregistré pour cette aventure.")
+                        else:
+                            self.session.load_latest_state()
+                            self.status.emit("Dernier état natif chargé.")
+                    except (OSError, ValueError) as exc:
+                        self.problem.emit("État indisponible : " + str(exc))
+                        if getattr(self.session, "state_unsafe", False):
+                            paused = True
+                            continue
                 with self._input_lock:
                     buttons = self._buttons
                 try:
@@ -101,6 +121,7 @@ class LibretroWorkspace(QWidget):
         self.thread.frame.connect(self._frame)
         self.thread.samples.connect(self._samples)
         self.thread.problem.connect(self._problem)
+        self.thread.status.connect(self.status_message)
         self.thread.finished.connect(self._finished)
         self.audio_factory, self.audio = audio_factory, None
         self._started = self._return_pending = False
@@ -123,6 +144,15 @@ class LibretroWorkspace(QWidget):
         details.setWordWrap(True)
         columns.addWidget(details)
         outer.addLayout(columns, 1)
+        actions = QHBoxLayout()
+        self.save_state_button = QPushButton("Enregistrer un état")
+        self.load_state_button = QPushButton("Charger le dernier état")
+        self.save_state_button.clicked.connect(lambda: self._request_state("save"))
+        self.load_state_button.clicked.connect(lambda: self._request_state("load"))
+        actions.addWidget(self.save_state_button)
+        actions.addWidget(self.load_state_button)
+        actions.addStretch()
+        outer.addLayout(actions)
         self.status_label = QLabel("Prêt à démarrer.")
         outer.addWidget(self.status_label)
 
@@ -160,6 +190,17 @@ class LibretroWorkspace(QWidget):
     def _problem(self, message):
         self.status_label.setText(message)
         self._return_pending = False
+
+    def status_message(self, message):
+        self.status_label.setText(message)
+
+    def _request_state(self, command):
+        if not self.busy:
+            return
+        try:
+            self.thread.commands.put_nowait(command)
+        except queue.Full:
+            self.status_label.setText("Attendez la fin des opérations en cours.")
 
     def _finished(self):
         if self.audio:

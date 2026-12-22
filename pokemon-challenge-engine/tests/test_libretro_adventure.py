@@ -24,6 +24,13 @@ class Worker:
     def close(self):
         self.closed = True
 
+    def save_state(self):
+        return b"synthetic-state"
+
+    def load_state(self, data):
+        self.loaded_state = data
+        return data == b"synthetic-state"
+
 
 @pytest.fixture
 def adventure(tmp_path, monkeypatch):
@@ -127,6 +134,77 @@ def test_session_records_progress_on_start_and_close(adventure):
     session.start()
     session.close()
     assert events == ["start", "finish"]
+
+
+def test_native_states_are_separate_from_existing_mgba_slots(adventure):
+    from app.services.libretro_adventure import LibretroAdventure
+    paths, entry = adventure
+    old_slot = paths.states / "red.ss0"
+    old_slot.write_bytes(b"old emulator state")
+    session = LibretroAdventure(paths, entry, "unused", "0" * 64, worker_factory=Worker,
+                                 running_probe=lambda _: False)
+    session.start()
+    first = session.save_state()
+    second = session.save_state()
+    assert first != second and first.is_file() and second.is_file()
+    assert session.load_latest_state() == second
+    assert session.worker.loaded_state == b"synthetic-state"
+    assert old_slot.read_bytes() == b"old emulator state"
+    session.close()
+
+
+def test_corrupt_native_state_is_rejected_without_touching_save(adventure):
+    from app.services.libretro_adventure import LibretroAdventure
+    paths, entry = adventure
+    save = paths.saves / "red.sav"
+    save.write_bytes(b"a" * 8192)
+    session = LibretroAdventure(paths, entry, "unused", "0" * 64, worker_factory=Worker,
+                                 running_probe=lambda _: False)
+    session.start()
+    state = session.save_state()
+    state.write_bytes(state.read_bytes()[:-1] + b"x")
+    with pytest.raises(ValueError, match="état"):
+        session.load_latest_state()
+    assert save.read_bytes() == b"a" * 8192
+    session.close()
+
+
+def test_failed_state_restore_rolls_back_before_continuing(adventure):
+    from app.services.libretro_adventure import LibretroAdventure
+    paths, entry = adventure
+    session = LibretroAdventure(paths, entry, "unused", "0" * 64, worker_factory=Worker,
+                                 running_probe=lambda _: False)
+    session.start()
+    session.save_state()
+    calls = []
+    def restore(data):
+        calls.append(data)
+        return len(calls) > 1
+    session.worker.load_state = restore
+    with pytest.raises(ValueError, match="refusé"):
+        session.load_latest_state()
+    assert calls == [b"synthetic-state", b"synthetic-state"]
+    session.close()
+
+
+def test_failed_state_rollback_prevents_battery_overwrite(adventure):
+    from app.services.libretro_adventure import LibretroAdventure
+    paths, entry = adventure
+    save = paths.saves / "red.sav"
+    save.write_bytes(b"a" * 8192)
+    session = LibretroAdventure(paths, entry, "unused", "0" * 64, worker_factory=Worker,
+                                 running_probe=lambda _: False)
+    session.start()
+    session.save_state()
+    session.worker.load_state = lambda data: False
+    with pytest.raises(ValueError, match="[Rr]estaur"):
+        session.load_latest_state()
+    session.worker.ram = b"b" * 8192
+    with pytest.raises(ValueError, match="suspendue"):
+        session.flush()
+    assert save.read_bytes() == b"a" * 8192
+    session.worker.close()
+    session.lock.release()
 
 
 def test_real_core_persists_battery_written_by_synthetic_game(adventure):

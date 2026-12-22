@@ -29,6 +29,7 @@ def test_workspace_runs_frames_accepts_buttons_and_closes_session():
         def __init__(self):
             self.worker = Worker()
             self.closed = False
+            self.actions = []
 
         def start(self):
             return self.worker
@@ -38,6 +39,12 @@ def test_workspace_runs_frames_accepts_buttons_and_closes_session():
 
         def close(self):
             self.closed = True
+
+        def save_state(self):
+            self.actions.append("save")
+
+        def load_latest_state(self):
+            self.actions.append("load")
 
     session = Session()
     audio = []
@@ -64,6 +71,12 @@ def test_workspace_runs_frames_accepts_buttons_and_closes_session():
         app.processEvents()
         time.sleep(0.005)
     assert frozenset({"a"}) in session.worker.buttons
+    page.save_state_button.click()
+    page.load_state_button.click()
+    while len(session.actions) < 2 and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.005)
+    assert session.actions == ["save", "load"]
     page.request_back()
     while not returned and time.monotonic() < deadline:
         app.processEvents()

@@ -1,11 +1,17 @@
 """Locked native mGBA adventure with conservative GB battery persistence."""
 
 import os
+from datetime import datetime, timezone
+import hashlib
+import json
 from pathlib import Path
+import re
 import sys
 import tempfile
+from uuid import uuid4
 
 from app.services.adventure_lock import AdventureLock
+from app.services.config_service import _invalid_constant, _strict_pairs
 from app.services.discovery_safety import file_hash, file_signature, local_path
 from app.services.emulator_window_manager import EmulatorWindowManager
 from app.services.libretro_worker import LibretroWorker
@@ -59,6 +65,7 @@ class LibretroAdventure:
         self.progress = progress
         self.progress_error = ""
         self._progress_started = False
+        self.state_unsafe = False
 
     def start(self):
         if self.worker is not None:
@@ -99,6 +106,8 @@ class LibretroAdventure:
     def flush(self):
         if self.worker is None:
             raise ValueError("Session non démarrée.")
+        if self.state_unsafe:
+            raise ValueError("Sauvegarde suspendue : état du cœur incertain.")
         data = self.worker.read_battery_ram()
         if data == self._saved:
             return False
@@ -148,3 +157,73 @@ class LibretroAdventure:
             except (OSError, ValueError) as exc:
                 self.progress_error = str(exc)
         self.lock.release()
+
+    def save_state(self):
+        if self.worker is None:
+            raise ValueError("Session non démarrée.")
+        payload = self.worker.save_state()
+        if not isinstance(payload, bytes) or not 0 < len(payload) <= 16 * 1024 * 1024:
+            raise ValueError("Taille d'état invalide.")
+        header = {"schema": 1, "rom": self.entry.sha256, "core": self.component_sha256,
+                  "size": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        target = local_path(self.paths.states / ("libretro-" + stamp + "-" + uuid4().hex + ".state"))
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=self.paths.states, prefix=".pce-state-", delete=False) as handle:
+                temporary = local_path(handle.name)
+                handle.write(json.dumps(header, separators=(",", ":")).encode("ascii") + b"\n")
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.link(temporary, target)
+            return target
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+
+    def load_latest_state(self):
+        if self.worker is None:
+            raise ValueError("Session non démarrée.")
+        paths = []
+        for path in self.paths.states.iterdir():
+            if re.fullmatch(r"libretro-\d{8}T\d{12}Z-[0-9a-f]{32}\.state", path.name):
+                paths.append(local_path(path))
+                if len(paths) > 2048:
+                    raise ValueError("Trop de fichiers d'état.")
+        if not paths:
+            raise ValueError("Aucun état natif enregistré.")
+        path = _regular(max(paths))
+        before = file_signature(path)
+        if before[2] > 16 * 1024 * 1024 + 2048:
+            raise ValueError("Fichier d'état trop volumineux.")
+        with path.open("rb") as handle:
+            line = handle.readline(2049)
+            data = handle.read(16 * 1024 * 1024 + 1)
+        try:
+            header = json.loads(line.decode("ascii"), object_pairs_hook=_strict_pairs, parse_constant=_invalid_constant)
+        except (UnicodeError, ValueError) as exc:
+            raise ValueError("En-tête d'état invalide.") from exc
+        if (file_signature(path) != before or not isinstance(header, dict) or type(header.get("schema")) is not int
+                or header != {"schema": 1, "rom": self.entry.sha256, "core": self.component_sha256,
+                              "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                or not 0 < len(data) <= 16 * 1024 * 1024):
+            raise ValueError("Fichier d'état incompatible ou modifié.")
+        self.flush()
+        if self.save.exists():
+            SaveManagerService(self.paths.backups).backup(self.save, self.entry.game_id, retention=None,
+                                                          reason="pre_restore")
+        previous = self.worker.save_state()
+        try:
+            if not self.worker.load_state(data):
+                raise ValueError("Le cœur a refusé cet état.")
+        except Exception as exc:
+            try:
+                restored = self.worker.load_state(previous)
+            except Exception:
+                restored = False
+            if not restored:
+                self.state_unsafe = True
+                raise ValueError("Restauration impossible ; sauvegarde suspendue.") from exc
+            raise ValueError("Le cœur a refusé cet état ; état précédent restauré.") from exc
+        return path

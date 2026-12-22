@@ -4,7 +4,7 @@ from copy import deepcopy
 from dataclasses import replace
 import os
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -36,7 +36,8 @@ def until(app, predicate):
     end = monotonic() + 6
     while not predicate() and monotonic() < end:
         app.processEvents()
-        QTest.qWait(5)
+        # Yield the GIL to Python code running in Qt I/O workers.
+        sleep(0.005)
     assert predicate()
 
 

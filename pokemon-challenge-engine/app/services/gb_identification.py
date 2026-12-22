@@ -51,6 +51,8 @@ def identify_gb_candidate(source: str | Path) -> GbCandidate:
     if legacy_title in GB_TITLES and header[0x143] in (0, 0x80):
         region = "JP" if header[0x14a] == 0 else "unknown"
         return GbCandidate(GB_TITLES[legacy_title], "Game Boy", legacy_title, region, header[0x14c])
+    if color_title == "POKEMON YEL" and code == "APSF" and header[0x143] == 0x80:
+        return GbCandidate("yellow", "Game Boy", "POKEMON YELLOW", "unknown", header[0x14c])
     match = GBC_TITLES.get(color_title)
     if match and header[0x143] in (0x80, 0xc0) and code[:3] == match[1] and code[3:] in REGIONS:
         return GbCandidate(match[0], "Game Boy Color", code, REGIONS[code[3]], header[0x14c])

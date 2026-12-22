@@ -22,6 +22,7 @@ def gb_fixture(title, *, code=b"", color=0, revision=0, destination=1):
     (b"POKEMON RED", b"", 0, "red", "Game Boy", "POKEMON RED", "unknown"),
     (b"POKEMON BLUE", b"", 0, "blue", "Game Boy", "POKEMON BLUE", "unknown"),
     (b"POKEMON YELLOW", b"", 0x80, "yellow", "Game Boy", "POKEMON YELLOW", "unknown"),
+    (b"POKEMON YEL", b"APSF", 0x80, "yellow", "Game Boy", "POKEMON YELLOW", "unknown"),
     (b"POKEMON_GLD", b"AAUE", 0x80, "gold", "Game Boy Color", "AAUE", "EN"),
     (b"POKEMON_SLV", b"AAXF", 0x80, "silver", "Game Boy Color", "AAXF", "FR"),
     (b"PM_CRYSTAL", b"BYTE", 0xc0, "crystal", "Game Boy Color", "BYTE", "EN"),

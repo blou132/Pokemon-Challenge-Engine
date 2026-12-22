@@ -118,3 +118,62 @@ def test_japanese_ruby_accepts_eight_mib(tmp_path):
     now[0] = 61
     result = importer.scan()
     assert result[0].result.entry.game_id == "ruby"
+
+
+def test_stable_zip_in_emulator_subdirectory_imports_without_modifying_archive(tmp_path):
+    from zipfile import ZIP_DEFLATED, ZipFile
+
+    sources = tmp_path / "roms sources"
+    child = sources / "mgba"
+    child.mkdir(parents=True)
+    archive = child / "red.zip"
+    with ZipFile(archive, "w", ZIP_DEFLATED) as writer:
+        writer.writestr("red.gb", gb_fixture(b"POKEMON RED"))
+    original = archive.read_bytes()
+    now = [0.0]
+    library = MultiConsoleLibrary(tmp_path / "library")
+    importer = AutomaticMgbaImporter(library, [sources], clock=lambda: now[0], guard=lambda _: nullcontext())
+    assert importer.scan() == ()
+    now[0] = 61
+    result = importer.scan()
+    assert len(result) == 1 and result[0].result.entry.game_id == "red"
+    assert archive.read_bytes() == original
+
+
+def test_zip_with_executable_and_rom_is_not_imported(tmp_path):
+    from zipfile import ZipFile
+
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    archive = sources / "bad.zip"
+    with ZipFile(archive, "w") as writer:
+        writer.writestr("red.gb", gb_fixture(b"POKEMON RED"))
+        writer.writestr("Setup.exe", b"not an executable")
+    now = [0.0]
+    library = MultiConsoleLibrary(tmp_path / "library")
+    importer = AutomaticMgbaImporter(library, [sources], clock=lambda: now[0], guard=lambda _: nullcontext())
+    importer.scan()
+    now[0] = 61
+    result = importer.scan()
+    assert len(result) == 1 and result[0].error and not library.list_entries()
+
+
+def test_torrentzip_marker_is_accepted_but_arbitrary_trailing_bytes_are_rejected(tmp_path):
+    from zipfile import ZipFile
+
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    for name, suffix in (("good.zip", b"TORRENTZIPPED-27B59314"), ("bad.zip", b"unrecognised trailer")):
+        path = sources / name
+        with ZipFile(path, "w") as writer:
+            writer.writestr("red.gb", gb_fixture(b"POKEMON RED"))
+        with path.open("ab") as writer:
+            writer.write(suffix)
+    now = [0.0]
+    library = MultiConsoleLibrary(tmp_path / "library")
+    importer = AutomaticMgbaImporter(library, [sources], clock=lambda: now[0], guard=lambda _: nullcontext())
+    importer.scan()
+    now[0] = 61
+    results = {r.path.name: r for r in importer.scan()}
+    assert results["good.zip"].result.entry.game_id == "red"
+    assert results["bad.zip"].error

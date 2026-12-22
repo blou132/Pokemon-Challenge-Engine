@@ -55,7 +55,7 @@ def _safe_member(name: str) -> str:
 
 
 @contextmanager
-def open_safe_zip(path: Path):
+def open_safe_zip(path: Path, *, allow_torrentzip_marker: bool = False):
     """Borne la table centrale avant que zipfile ne la charge en mémoire."""
     if path.stat().st_size > MAX_ARCHIVE_BYTES:
         raise ValueError("Archive trop volumineuse (limite 2 Gio).")
@@ -67,8 +67,10 @@ def open_safe_zip(path: Path):
         raise ValueError("Archive ZIP invalide ou tronquée.")
     fields = struct.unpack_from("<4s4H2IH", tail, offset)
     _, disk, central_disk, count_disk, count, central_size, _start, comment_size = fields
+    trailing = tail[offset + 22 + comment_size:]
+    marker = allow_torrentzip_marker and re.fullmatch(rb"TORRENTZIPPED-[0-9A-F]{8}", trailing)
     if disk or central_disk or count_disk != count or count > MAX_ARCHIVE_ENTRIES or \
-            central_size > MAX_CENTRAL_BYTES or offset + 22 + comment_size != len(tail):
+            central_size > MAX_CENTRAL_BYTES or (offset + 22 + comment_size != len(tail) and not marker):
         raise ValueError("Archive ZIP fractionnée, ZIP64 ou table trop volumineuse : format non pris en charge.")
     try:
         with zipfile.ZipFile(path) as archive:

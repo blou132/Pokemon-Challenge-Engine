@@ -96,8 +96,8 @@ class LibretroWorker:
         deadline = time.monotonic() + self._timeout
         try:
             while True:
-                remaining = max(0, deadline - time.monotonic())
-                if not self._connection.poll(remaining):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not self._connection.poll(remaining):
                     raise ValueError("Le cœur ne répond pas ; session conservée.")
                 response_id, success, result = self._connection.recv()
                 if response_id == expected_id:

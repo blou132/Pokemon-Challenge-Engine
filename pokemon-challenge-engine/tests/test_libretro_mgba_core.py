@@ -38,6 +38,30 @@ def test_worker_discards_late_response_after_timeout():
     assert worker.save_state() == b"new state"
 
 
+def test_worker_timeout_is_not_extended_by_stale_response_flood(monkeypatch):
+    from app.services import libretro_worker
+
+    ticks = iter((0.0, 0.1, 0.6, 1.1, 1.2))
+    monkeypatch.setattr(libretro_worker.time, "monotonic", lambda: next(ticks))
+
+    class Connection:
+        count = 0
+
+        def poll(self, timeout):
+            return True
+
+        def recv(self):
+            self.count += 1
+            if self.count > 3:
+                raise AssertionError("Stale responses prevented timeout")
+            return (1, True, b"old")
+
+    worker = libretro_worker.LibretroWorker.__new__(libretro_worker.LibretroWorker)
+    worker._connection, worker._timeout = Connection(), 1
+    with pytest.raises(ValueError, match="répond pas"):
+        worker._receive(2)
+
+
 def test_worker_close_retries_wait_without_sending_close_twice():
     from app.services.libretro_worker import LibretroWorker
 

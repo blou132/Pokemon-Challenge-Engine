@@ -1,0 +1,184 @@
+"""Native software display, audio and keyboard for a locked GB adventure."""
+
+import threading
+import time
+
+from PySide6.QtCore import QThread, Signal
+from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+
+from app.ui.libretro_display import LibretroDisplay
+
+
+class _CoreThread(QThread):
+    ready = Signal(float)
+    frame = Signal(object)
+    samples = Signal(bytes)
+    problem = Signal(str)
+
+    def __init__(self, session, parent=None):
+        super().__init__(parent)
+        self.session = session
+        self.stop_requested = threading.Event()
+        self._input_lock = threading.Lock()
+        self._buttons = frozenset()
+        self.completed = False
+
+    def set_buttons(self, buttons):
+        with self._input_lock:
+            self._buttons = buttons
+
+    def run(self):
+        try:
+            worker = self.session.start()
+            self.ready.emit(worker.sample_rate)
+            period = 1 / worker.fps
+            deadline = time.monotonic()
+            last_flush = deadline
+            paused = False
+            while True:
+                if self.stop_requested.is_set():
+                    try:
+                        self.session.close()
+                        self.completed = True
+                        return
+                    except (OSError, ValueError) as exc:
+                        self.problem.emit("Fermeture suspendue : " + str(exc))
+                        self.stop_requested.clear()
+                        paused = True
+                if paused:
+                    self.stop_requested.wait(0.1)
+                    continue
+                with self._input_lock:
+                    buttons = self._buttons
+                try:
+                    frame, audio = worker.step(buttons)
+                except (OSError, ValueError) as exc:
+                    self.problem.emit("Émulation suspendue : " + str(exc))
+                    paused = True
+                    continue
+                if frame is not None:
+                    self.frame.emit(frame)
+                if audio:
+                    self.samples.emit(audio)
+                now = time.monotonic()
+                if now - last_flush >= 5:
+                    try:
+                        self.session.flush()
+                    except (OSError, ValueError) as exc:
+                        self.problem.emit("Sauvegarde suspendue : " + str(exc))
+                        paused = True
+                    last_flush = now
+                deadline += period
+                if deadline < now - period * 3:
+                    deadline = now
+                self.stop_requested.wait(max(0, deadline - time.monotonic()))
+        except Exception as exc:
+            self.problem.emit("Session interrompue : " + str(exc))
+
+
+def _audio_sink(rate):
+    fmt = QAudioFormat()
+    fmt.setSampleRate(round(rate))
+    fmt.setChannelCount(2)
+    fmt.setSampleFormat(QAudioFormat.SampleFormat.Int16)
+    device = QMediaDevices.defaultAudioOutput()
+    if device.isNull() or not device.isFormatSupported(fmt):
+        return None
+    sink = QAudioSink(device, fmt)
+    sink.setBufferSize(round(rate * 4 / 5))
+    stream = sink.start()
+    return (sink, stream) if stream is not None else None
+
+
+class LibretroWorkspace(QWidget):
+    back_requested = Signal()
+
+    def __init__(self, session, run_name, game_name, parent=None, *, audio_factory=_audio_sink):
+        super().__init__(parent)
+        self.thread = _CoreThread(session, self)
+        self.thread.ready.connect(self._ready)
+        self.thread.frame.connect(self._frame)
+        self.thread.samples.connect(self._samples)
+        self.thread.problem.connect(self._problem)
+        self.thread.finished.connect(self._finished)
+        self.audio_factory, self.audio = audio_factory, None
+        self._started = self._return_pending = False
+        outer = QVBoxLayout(self)
+        title = QHBoxLayout()
+        self.back_button = QPushButton("← Mes parties")
+        self.back_button.clicked.connect(self.request_back)
+        title.addWidget(self.back_button)
+        title.addWidget(QLabel(run_name + " · " + game_name), 1)
+        title.addWidget(QLabel("mGBA · partie classique"))
+        outer.addLayout(title)
+        columns = QHBoxLayout()
+        controls = QLabel("COMMANDES\n\nFlèches : déplacements\nX : A · Z : B\nEntrée : Start\nRetour arrière : Select")
+        controls.setWordWrap(True)
+        columns.addWidget(controls)
+        self.display = LibretroDisplay()
+        self.display.buttons_changed.connect(self.thread.set_buttons)
+        columns.addWidget(self.display, 1)
+        details = QLabel("AVENTURE\n\nPartie classique. Le suivi automatique des challenges n'est pas disponible pour ce jeu.")
+        details.setWordWrap(True)
+        columns.addWidget(details)
+        outer.addLayout(columns, 1)
+        self.status_label = QLabel("Prêt à démarrer.")
+        outer.addWidget(self.status_label)
+
+    @property
+    def busy(self):
+        return self.thread.isRunning()
+
+    def start(self):
+        if self._started:
+            return False
+        self._started = True
+        self.status_label.setText("Démarrage du cœur mGBA…")
+        self.thread.start()
+        return True
+
+    def _ready(self, rate):
+        try:
+            self.audio = self.audio_factory(rate)
+        except (OSError, ValueError):
+            self.audio = None
+        self.status_label.setText("Jeu en cours · cliquez sur l'écran pour utiliser le clavier."
+                                  if self.audio else "Jeu en cours · sortie audio indisponible.")
+        self.display.setFocus()
+
+    def _frame(self, frame):
+        self.display.set_frame(frame)
+
+    def _samples(self, samples):
+        if self.audio:
+            sink, stream = self.audio
+            free = sink.bytesFree()
+            if free >= len(samples):
+                stream.write(samples)
+
+    def _problem(self, message):
+        self.status_label.setText(message)
+        self._return_pending = False
+
+    def _finished(self):
+        if self.audio:
+            self.audio[0].stop()
+            self.audio = None
+        if self._return_pending and self.thread.completed:
+            self.back_requested.emit()
+
+    def request_back(self):
+        if self.busy:
+            self._return_pending = True
+            self.status_label.setText("Sauvegarde et fermeture en cours…")
+            self.thread.stop_requested.set()
+        else:
+            self.back_requested.emit()
+
+    def closeEvent(self, event):
+        if self.busy:
+            self.request_back()
+            event.ignore()
+        else:
+            super().closeEvent(event)

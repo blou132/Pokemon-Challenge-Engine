@@ -512,19 +512,28 @@ class MainWindow(QMainWindow):
         from app.services.mgba_context import context_for_run
         from app.services.mgba_runtime import find_installation
         from app.services.mgba_session import MgbaSession
+        from app.services.libretro_adventure import LibretroAdventure, NATIVE_SHA256, find_native_for_run
         from app.ui.mgba_workspace import MgbaWorkspace
         try:
             game = self.catalog.games.get(run.game_id)
             paths, entry = context_for_run(self.runs, self.catalog, run)
-            component = find_installation(self.base_dir)
-            if component is None:
-                raise ValueError("Le composant mGBA vérifié est indisponible.")
             from app.services.mgba_progress import MgbaProgress
-            session = MgbaSession(paths, component, entry, progress=MgbaProgress(self.runs, run.run_id))
+            native = find_native_for_run(paths, entry)
+            if native is not None:
+                from app.ui.libretro_workspace import LibretroWorkspace
+                session = LibretroAdventure(paths, entry, native, NATIVE_SHA256,
+                                             progress=MgbaProgress(self.runs, run.run_id))
+                workspace_type = LibretroWorkspace
+            else:
+                component = find_installation(self.base_dir)
+                if component is None:
+                    raise ValueError("Le composant mGBA vérifié est indisponible.")
+                session = MgbaSession(paths, component, entry, progress=MgbaProgress(self.runs, run.run_id))
+                workspace_type = MgbaWorkspace
             if self.mgba_workspace is not None:
                 self.pages.removeWidget(self.mgba_workspace)
                 self.mgba_workspace.deleteLater()
-            workspace = MgbaWorkspace(session, run.name, game.name, self)
+            workspace = workspace_type(session, run.name, game.name, self)
             workspace.back_requested.connect(self._mgba_returned)
             self.mgba_workspace = workspace
             self.pages.addWidget(workspace)

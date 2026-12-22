@@ -1,0 +1,162 @@
+"""Battery persistence must not touch the cartridge or lose existing saves."""
+
+from types import SimpleNamespace
+
+import pytest
+
+
+class Worker:
+    fps = 60
+    sample_rate = 32768
+
+    def __init__(self, *args, **kwargs):
+        self.ram = b"\xff" * 8192
+        self.closed = False
+
+    def load_battery_ram(self, data):
+        if len(data) != len(self.ram):
+            raise ValueError("Taille incompatible")
+        self.ram = data
+
+    def read_battery_ram(self):
+        return self.ram
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.fixture
+def adventure(tmp_path, monkeypatch):
+    from app.services import libretro_adventure
+    root = tmp_path / "play-mgba"
+    root.mkdir()
+    for folder in ("saves", "states", "backups"):
+        (root / folder).mkdir()
+    rom = root / "game.gb"
+    data = bytearray(512)
+    data[0x147] = 0x1b
+    rom.write_bytes(data)
+    paths = SimpleNamespace(root=root, rom=rom, saves=root / "saves", states=root / "states", backups=root / "backups")
+    entry = SimpleNamespace(game_id="red", platform="Game Boy", sha256="0" * 64)
+    monkeypatch.setattr(libretro_adventure, "_validate_paths", lambda *args: None)
+    return paths, entry
+
+
+def test_existing_save_is_loaded_and_backed_up_before_atomic_replace(adventure):
+    from app.services.libretro_adventure import LibretroAdventure
+    paths, entry = adventure
+    save = paths.saves / "red.sav"
+    save.write_bytes(b"a" * 8192)
+    before_rom = paths.rom.read_bytes()
+    session = LibretroAdventure(paths, entry, "unused", "0" * 64, worker_factory=Worker,
+                                 running_probe=lambda _: False)
+    session.start()
+    assert session.worker.ram == b"a" * 8192
+    session.worker.ram = b"b" * 8192
+    session.flush()
+    assert save.read_bytes() == b"b" * 8192
+    assert any(p.read_bytes() == b"a" * 8192 for p in paths.backups.glob("*.sav"))
+    session.close()
+    assert paths.rom.read_bytes() == before_rom
+
+
+def test_changed_save_is_never_overwritten(adventure):
+    from app.services.libretro_adventure import LibretroAdventure
+    paths, entry = adventure
+    save = paths.saves / "red.sav"
+    save.write_bytes(b"a" * 8192)
+    session = LibretroAdventure(paths, entry, "unused", "0" * 64, worker_factory=Worker,
+                                 running_probe=lambda _: False)
+    session.start()
+    session.worker.ram = b"b" * 8192
+    save.write_bytes(b"external" * 1024)
+    with pytest.raises(ValueError, match="sauvegarde.*modifiée"):
+        session.flush()
+    assert save.read_bytes() == b"external" * 1024
+    # Test cleanup only: do not make a failed flush look successful.
+    session.worker.close()
+    session.lock.release()
+
+
+def test_incompatible_save_is_preserved_and_lock_released(adventure):
+    from app.services.libretro_adventure import LibretroAdventure
+    paths, entry = adventure
+    save = paths.saves / "red.sav"
+    save.write_bytes(b"not a compatible save")
+    session = LibretroAdventure(paths, entry, "unused", "0" * 64, worker_factory=Worker,
+                                 running_probe=lambda _: False)
+    with pytest.raises(ValueError, match="incompatible"):
+        session.start()
+    assert save.read_bytes() == b"not a compatible save"
+    assert session.lock.handle is None
+
+
+def test_rtc_cartridge_is_refused_before_opening_worker(adventure):
+    from app.services.libretro_adventure import LibretroAdventure
+    paths, entry = adventure
+    data = bytearray(paths.rom.read_bytes())
+    data[0x147] = 0x10
+    paths.rom.write_bytes(data)
+    session = LibretroAdventure(paths, entry, "unused", "0" * 64, worker_factory=Worker,
+                                 running_probe=lambda _: False)
+    with pytest.raises(ValueError, match="horloge"):
+        session.start()
+
+
+def test_native_selection_refuses_unverified_component_and_unsupported_games(adventure, tmp_path, monkeypatch):
+    from app.services import libretro_adventure
+    paths, entry = adventure
+    component = tmp_path / "core.dll"
+    component.write_bytes(b"core")
+    monkeypatch.setattr(libretro_adventure, "_native_candidates", lambda: (component,))
+    assert libretro_adventure.find_native_for_run(paths, entry) is None
+    import hashlib
+    monkeypatch.setattr(libretro_adventure, "NATIVE_SHA256", hashlib.sha256(b"core").hexdigest())
+    assert libretro_adventure.find_native_for_run(paths, entry) == component
+    entry.platform = "Game Boy Color"
+    assert libretro_adventure.find_native_for_run(paths, entry) is None
+
+
+def test_session_records_progress_on_start_and_close(adventure):
+    from app.services.libretro_adventure import LibretroAdventure
+    paths, entry = adventure
+    events = []
+    progress = SimpleNamespace(start=lambda: events.append("start"), finish=lambda: events.append("finish"))
+    session = LibretroAdventure(paths, entry, "unused", "0" * 64, worker_factory=Worker,
+                                 running_probe=lambda _: False, progress=progress)
+    session.start()
+    session.close()
+    assert events == ["start", "finish"]
+
+
+def test_real_core_persists_battery_written_by_synthetic_game(adventure):
+    import hashlib
+    import os
+    from pathlib import Path
+    from app.services.libretro_adventure import LibretroAdventure
+    from test_gb_identification import gb_fixture
+
+    root = Path(__file__).resolve().parents[2]
+    dll = Path(os.environ.get("PCE_TEST_MGBA_LIBRETRO", root / "runtime/mgba-libretro-0.10.5-build/mgba_libretro.dll"))
+    if not dll.is_file():
+        pytest.skip("mGBA Libretro development binary is unavailable")
+    paths, entry = adventure
+    data = bytearray(gb_fixture(b"POKEMON RED"))
+    data[0x100:0x104] = bytes.fromhex("00c35001")  # Jump past the cartridge header.
+    data[0x147], data[0x149] = 0x1b, 2
+    data[0x14d] = (-sum(data[0x134:0x14d]) - 25) & 255
+    data[0x150:0x15c] = bytes.fromhex("3e0aea00003e42ea00a018fe")
+    paths.rom.write_bytes(data)
+    entry.sha256 = hashlib.sha256(data).hexdigest()
+    digest = hashlib.sha256(dll.read_bytes()).hexdigest()
+    session = LibretroAdventure(paths, entry, dll, digest, running_probe=lambda _: False)
+    worker = session.start()
+    for _ in range(90):
+        worker.step(frozenset())
+    assert worker.read_battery_ram()[0] == 0x42
+    session.close()
+    assert (paths.saves / "red.sav").read_bytes()[0] == 0x42
+    restored = LibretroAdventure(paths, entry, dll, digest, running_probe=lambda _: False)
+    assert restored.start().read_battery_ram()[0] == 0x42
+    restored.close()
+    assert paths.rom.read_bytes() == data

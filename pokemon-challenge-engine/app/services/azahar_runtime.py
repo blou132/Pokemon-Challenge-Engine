@@ -19,6 +19,14 @@ class AzaharLaunch:
     working_directory: Path
 
 
+def validate_azahar_data_path(user_data):
+    # Azahar 2127.1.1 uses ordinary Win32 paths for its nested SD save tree.
+    example = (Path(user_data) / "sdmc" / "Nintendo 3DS" / ("0" * 32) / ("0" * 32)
+               / "title" / "00040000" / "00000000" / "data" / "00000001.sav")
+    if len(str(example)) >= 260:
+        raise ValueError("Le chemin de sauvegarde Azahar est trop long pour Windows ; lancement suspendu.")
+
+
 def _inventory(data):
     if not isinstance(data, dict) or "azahar.exe" not in data or not 1 <= len(data) <= 512:
         raise ValueError("Inventaire Azahar invalide.")

@@ -350,6 +350,8 @@ def test_main_window_creates_and_opens_experimental_azahar_adventure(qt_app, cat
     (component / "azahar.exe").write_bytes(b"synthetic executable")
     monkeypatch.setattr(azahar_runtime, "load_inventory", lambda: {"azahar.exe": sha256(b"synthetic executable").hexdigest()})
     monkeypatch.setattr(azahar_runtime, "find_installation", lambda _: component)
+    # This UI test uses a deliberately deep pytest temporary path and a fake process.
+    monkeypatch.setattr(azahar_runtime, "validate_azahar_data_path", lambda _: None)
 
     class FakeSession:
         def __init__(self, *args, **kwargs):

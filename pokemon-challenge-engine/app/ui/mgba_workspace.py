@@ -28,6 +28,7 @@ class MgbaWorkspace(QWidget):
         self.emulator_name = emulator_name
         self.display_factory = display_factory or _foreign_display
         self._display = None
+        self._secondary_display = None
         self._started_at = None
         self._return_pending = False
         self._close_sent = False
@@ -127,11 +128,24 @@ class MgbaWorkspace(QWidget):
                     if window is not None:
                         self._display = self.display_factory(window.render_handle, self.stage)
                         self.stage_layout.addWidget(self._display, 1)
+                        secondary = getattr(window, "secondary_render_handle", None)
+                        if secondary is not None and secondary != window.render_handle:
+                            self._secondary_display = self.display_factory(secondary, self.stage)
+                            self.stage_layout.addWidget(self._secondary_display, 1)
                         self.status_label.setText("Jeu en cours · cliquez sur l'écran pour utiliser le clavier.")
                 except (OSError, ValueError) as exc:
                     self.status_label.setText("Affichage indisponible : " + str(exc))
                 if self._display is None and self._started_at is not None and monotonic() - self._started_at > 15:
                     self.status_label.setText("Fenêtre " + self.emulator_name + " absente ou ambiguë ; la partie reste conservée.")
+            if self._display is not None and self._secondary_display is None:
+                try:
+                    finder = getattr(self.session, "find_secondary", None)
+                    secondary = finder() if finder else None
+                    if secondary is not None:
+                        self._secondary_display = self.display_factory(secondary, self.stage)
+                        self.stage_layout.addWidget(self._secondary_display, 1)
+                except (OSError, ValueError) as exc:
+                    self.status_label.setText("Second écran indisponible : " + str(exc))
             if self._return_pending and (self._last_close_at is None or monotonic() - self._last_close_at >= 1):
                 try:
                     self._close_sent = self.session.request_close()

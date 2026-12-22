@@ -17,6 +17,7 @@ class NativeWindow:
     pid: int
     main_handle: int
     render_handle: int
+    secondary_render_handle: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +25,20 @@ class NativeSessionResult:
     exit_code: int
     backup_error: str = ""
     progress_error: str = ""
+
+
+def _primary_window(matches):
+    """Select a unique main title, including Azahar's titled secondary window."""
+    if len(matches) == 1:
+        return matches[0][0]
+    primary = [handle for handle, title in matches
+               if title and all(other.startswith(title + " | ") for other_handle, other in matches
+                                if other_handle != handle)]
+    return primary[0] if len(primary) == 1 else None
+
+
+def _related_secondary_windows(primary_title, matches):
+    return [handle for handle, title in matches if primary_title and title.startswith(primary_title + " | ")]
 
 
 class OwnedQtWindow:
@@ -61,10 +76,13 @@ class OwnedQtWindow:
                 user.GetWindowTextW(hwnd, title, len(title))
                 user.GetClassNameW(hwnd, name, len(name))
                 if title.value.startswith(self.title_prefix) and name.value.endswith("QWindowIcon"):
-                    matches.append(int(hwnd))
+                    matches.append((int(hwnd), title.value))
             return True
 
-        if not user.EnumWindows(visit, 0) or len(matches) != 1:
+        if not user.EnumWindows(visit, 0):
+            return None
+        main = _primary_window(matches)
+        if main is None:
             return None
         children = []
 
@@ -78,10 +96,50 @@ class OwnedQtWindow:
                 children.append(int(hwnd))
             return True
 
-        user.EnumChildWindows(matches[0], visit_child, 0)
+        user.EnumChildWindows(main, visit_child, 0)
         if len(children) != 1:
             return None
-        return NativeWindow(pid, matches[0], children[0])
+        secondary = self.find_secondary(pid, executable)
+        return NativeWindow(pid, main, children[0], secondary)
+
+    def find_secondary(self, pid, executable):
+        if not self._owned(pid, executable):
+            return None
+        user = self.manager.user
+        matches = []
+
+        @self.manager.callback_type
+        def visit(hwnd, _):
+            owner = wintypes.DWORD()
+            user.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            if owner.value == pid and not user.GetWindow(hwnd, 4):
+                title, name = ctypes.create_unicode_buffer(512), ctypes.create_unicode_buffer(256)
+                user.GetWindowTextW(hwnd, title, len(title))
+                user.GetClassNameW(hwnd, name, len(name))
+                if title.value.startswith(self.title_prefix) and name.value.endswith("QWindowIcon"):
+                    matches.append((int(hwnd), title.value))
+            return True
+
+        if not user.EnumWindows(visit, 0) or len(matches) != 2:
+            return None
+        main = _primary_window(matches)
+        if main is None:
+            return None
+        secondary = next(handle for handle, _ in matches if handle != main)
+        children = []
+
+        @self.manager.callback_type
+        def child(hwnd, _):
+            owner = wintypes.DWORD()
+            user.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            name = ctypes.create_unicode_buffer(256)
+            user.GetClassNameW(hwnd, name, len(name))
+            if owner.value == pid and name.value.endswith("QWindowOwnDCIcon"):
+                children.append(int(hwnd))
+            return True
+
+        user.EnumChildWindows(secondary, child, 0)
+        return children[0] if len(children) == 1 else None
 
     def close(self, window, executable):
         user = self.manager.user
@@ -90,7 +148,9 @@ class OwnedQtWindow:
                 or not user.GetWindowThreadProcessId(window.main_handle, ctypes.byref(owner))
                 or owner.value != window.pid):
             raise ValueError("La fenêtre ne correspond plus à cette aventure.")
-        dialogs = []
+        dialogs, tops = [], []
+        main_title = ctypes.create_unicode_buffer(512)
+        user.GetWindowTextW(window.main_handle, main_title, len(main_title))
 
         @self.manager.callback_type
         def visit(hwnd, _):
@@ -100,11 +160,16 @@ class OwnedQtWindow:
             user.GetClassNameW(hwnd, name, len(name))
             if dialog_owner.value == window.pid and user.GetWindow(hwnd, 4) and name.value.endswith("QWindowIcon"):
                 dialogs.append(int(hwnd))
+            elif dialog_owner.value == window.pid and name.value.endswith("QWindowIcon"):
+                title = ctypes.create_unicode_buffer(512)
+                user.GetWindowTextW(hwnd, title, len(title))
+                tops.append((int(hwnd), title.value))
             return True
 
         if not user.EnumWindows(visit, 0):
             raise OSError("Impossible de vérifier les fenêtres de l'émulateur.")
-        for handle in dialogs:
+        secondary = _related_secondary_windows(main_title.value, tops)
+        for handle in (*dialogs, *secondary):
             dialog_owner = wintypes.DWORD()
             if user.GetWindowThreadProcessId(handle, ctypes.byref(dialog_owner)) and dialog_owner.value == window.pid:
                 user.PostMessageW(handle, 0x0010, 0, 0)
@@ -128,12 +193,15 @@ class OwnedQtWindow:
                 if user.GetWindow(hwnd, 4):
                     dialogs.append(int(hwnd))
                 elif title.value.startswith(self.title_prefix):
-                    mains.append(int(hwnd))
+                    mains.append((int(hwnd), title.value))
             return True
 
-        if not user.EnumWindows(visit, 0) or len(mains) != 1:
+        if not user.EnumWindows(visit, 0):
             return False
-        for handle in (*dialogs, *mains):
+        main = _primary_window(mains)
+        if main is None:
+            return False
+        for handle in (*dialogs, main):
             owner = wintypes.DWORD()
             if user.GetWindowThreadProcessId(handle, ctypes.byref(owner)) and owner.value == pid:
                 user.PostMessageW(handle, 0x0010, 0, 0)
@@ -224,13 +292,22 @@ class NativeEmulatorSession:
                 self.window = found
         return self.window
 
+    def find_secondary(self):
+        finder = getattr(self.windows, "find_secondary", None)
+        return finder(self.process.pid, self.launch.executable) if self.running and finder else None
+
     def request_close(self):
         window = self.find_window()
         if window is None:
             fallback = getattr(self.windows, "close_owned", None)
             return bool(self.running and fallback and fallback(self.process.pid, self.launch.executable))
-        self.windows.close(window, self.launch.executable)
-        return True
+        try:
+            self.windows.close(window, self.launch.executable)
+            return True
+        except ValueError:
+            self.window = None
+            fallback = getattr(self.windows, "close_owned", None)
+            return bool(self.running and fallback and fallback(self.process.pid, self.launch.executable))
 
     def show_dialogs(self):
         show = getattr(self.windows, "show_dialogs", None)

@@ -62,6 +62,25 @@ def test_workspace_attaches_owned_display_and_closes_before_returning():
     app.processEvents()
 
 
+def test_workspace_attaches_both_owned_screens_when_provided():
+    from app.services.native_emulator_session import NativeWindow
+    app = QApplication.instance() or QApplication([])
+    session = FakeSession()
+    session.find_window = lambda: NativeWindow(10, 20, 30, 40) if session.running else None
+    attached = []
+    page = MgbaWorkspace(session, "Aventure", "Jeu", emulator_name="Azahar",
+                         display_factory=lambda handle, parent: attached.append(handle) or QLabel("render", parent))
+    signal = QSignalSpy(page.back_requested)
+    assert page.start()
+    wait(app, lambda: len(attached) == 2)
+    assert attached == [30, 40]
+    page.request_back()
+    wait(app, lambda: signal.count() == 1)
+    page.close()
+    page.deleteLater()
+    app.processEvents()
+
+
 def test_exited_process_is_backed_up_before_return():
     app = QApplication.instance() or QApplication([])
     session = FakeSession()

@@ -55,6 +55,37 @@ def table_text(table):
                      if table.item(row, column) is not None)
 
 
+def test_azahar_backup_and_restore_are_available_for_selected_adventure(page, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    widget, manager = page
+    run = manager.create("3DS", "x", generation=6)
+    run.launch_profile = {"emulator_kind": "azahar"}
+    manager.save(run)
+    archive = tmp_path / "save.zip"
+    archive.write_bytes(b"backup")
+    calls = []
+
+    class Actions:
+        def list_backups(self):
+            return (archive,)
+
+        def backup(self):
+            calls.append("backup")
+
+        def restore(self, name, *, confirmed=False):
+            calls.append((name, confirmed))
+
+    monkeypatch.setattr(widget, "_azahar_actions", lambda: Actions())
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    assert widget.bind_run(run.run_id)
+    assert not widget.mgba_backup_button.isHidden()
+    assert widget.backup_table.rowCount() == 1
+    widget.mgba_backup_button.click()
+    widget.backup_table.selectRow(0)
+    widget.mgba_restore_button.click()
+    assert calls == ["backup", (archive.name, True)]
+
+
 def test_constructor_and_missing_paths_create_no_data(page, tmp_path):
     widget, manager = page
     assert not manager.root.exists()

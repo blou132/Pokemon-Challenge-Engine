@@ -13,7 +13,7 @@ from app.services.discovery_safety import file_hash, file_signature, local_path
 from app.services.run_isolation_service import _regular
 
 
-def backup_azahar_save(paths, entry):
+def azahar_save_data_directory(paths, entry):
     from app.services.azahar_runtime import azahar_user_data_path
     titles = [title for title, game in TITLE_IDS.items() if game == entry.game_id]
     if len(titles) != 1:
@@ -22,8 +22,13 @@ def backup_azahar_save(paths, entry):
     user, backups = local_path(azahar_user_data_path(paths.user_data)), local_path(paths.backups)
     if not user.is_dir() or not backups.is_dir():
         raise ValueError("Dossier de sauvegarde inaccessible.")
-    data = local_path(user / "sdmc" / "Nintendo 3DS" / ("0" * 32) / ("0" * 32) / "title"
+    return local_path(user / "sdmc" / "Nintendo 3DS" / ("0" * 32) / ("0" * 32) / "title"
                       / f"{title >> 32:08x}" / f"{title & 0xffffffff:08x}" / "data")
+
+
+def backup_azahar_save(paths, entry):
+    data = azahar_save_data_directory(paths, entry)
+    backups = local_path(paths.backups)
     saved = local_path(data / "00000001")
     metadata = local_path(data / "00000001.metadata")
     if not saved.exists() and not metadata.exists():

@@ -73,3 +73,16 @@ Rouge Feu et Vert Feuille disposent maintenant du parcours natif, limité aux co
 Les 28 maîtresses enregistrées ont été relues et vérifiées par les services de bibliothèque : 9 DS, 11 mGBA et 8 jeux externes 3DS. Le relevé reste local dans `runtime/v06-all-masters-20261222.json`.
 
 La lecture de la table d'import de la DLL Libretro locale ne révèle que `KERNEL32.dll` et des API du runtime C Windows. Cela ne suffit pas à établir les licences du binaire : la commande de liaison inclut notamment les sources `inih` (BSD-3-Clause) et `blip_buf` (LGPL-2.1 ou ultérieure). Leurs notices et les obligations applicables à cette compilation doivent être examinées avec les autres éléments du cœur avant sa distribution ; aucune inclusion dans un ZIP n'est encore autorisée par ce seul inventaire.
+
+La page de sauvegardes permet maintenant de lister, créer et restaurer les backups Azahar de l'aventure. La restauration exige la fermeture de l'émulateur et une confirmation, refuse les archives mal formées et conserve une copie préalable ainsi que les fichiers déplacés pour récupération. Le service et le parcours d'interface ont été testés sur des données synthétiques ; les données `extdata`, une sauvegarde réelle créée en jeu et sa reprise restent à valider.
+
+Un essai de lancement Azahar avec un chemin Windows étendu a démarré puis fermé le processus de validation, mais le journal utilisait encore des noms courts. Cet essai ne démontre donc pas une solution indépendante des alias courts ; il faut poursuivre la recherche sans déplacer les anciennes aventures.
+
+## Checklist unique de finalisation V0.6
+
+- [ ] mGBA : persistance RTC compatible avec les sauvegardes historiques, autres jeux GBC/GBA, commandes et essais complets en jeu ; conserver le parcours historique tant que nécessaire.
+- [ ] Azahar : chemin long sans dépendance exclusive aux alias courts, tactile, commandes et paramètres ; sauvegardes, restauration et données supplémentaires à valider en jeu.
+- [ ] Project64 : adaptateur complet, isolation des instances et essais de rendu, commandes et sauvegardes.
+- [ ] Dolphin, Cemu, Eden et Eden NX2 : adaptateurs, isolation et capacités réelles ; la compatibilité Switch 2 reste expérimentale et non validée.
+- [ ] Distribution : inventorier les dépendances, notices et sources correspondantes ; produire et vérifier l'EXE et le ZIP sans données personnelles ni composants non autorisés.
+- [ ] Terminer les essais en jeu, de reprise et de sauvegarde sur le matériel disponible, puis distinguer les fonctionnalités validées et expérimentales dans le rapport final.

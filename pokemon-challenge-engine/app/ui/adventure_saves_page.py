@@ -122,15 +122,28 @@ class AdventureSavesPage(QWidget):
         self.back_button.setEnabled(True)
         self.manage_button.setEnabled(game is not None and game.supports_melonds)
         options = run.launch_profile or {}
-        self.mgba_backup_button.setVisible(options.get("emulator_kind") == "mgba")
-        self.mgba_restore_button.setVisible(options.get("emulator_kind") == "mgba")
-        if options.get("emulator_kind") == "mgba":
-            self.manage_hint.setText("Fermez la partie avant de créer ou restaurer un backup mGBA.")
+        kind = options.get("emulator_kind")
+        self.mgba_backup_button.setVisible(kind in {"mgba", "azahar"})
+        self.mgba_restore_button.setVisible(kind in {"mgba", "azahar"})
+        self.mgba_backup_button.setText("Créer un backup Azahar" if kind == "azahar" else "Créer un backup mGBA")
+        if kind in {"mgba", "azahar"}:
+            self.manage_hint.setText("Fermez la partie avant de créer ou restaurer un backup.")
         save = self._inspect_save(run, options)
         if options.get("emulator_kind") == "azahar" and save is None:
             self.save_label.setText("Azahar conserve ses données dans le dossier privé de cette aventure. "
-                                    "La détection et la restauration des sauvegardes ne sont pas encore vérifiées.")
-            self.manage_hint.setText("La gestion des backups Azahar n'est pas encore disponible dans PCE.")
+                                    "Les backups couvrent la sauvegarde du jeu et ses métadonnées.")
+            try:
+                records = self._azahar_actions().list_backups()
+                self.backup_table.setRowCount(len(records))
+                for row, record in enumerate(records):
+                    info = record.stat()
+                    date = datetime.fromtimestamp(info.st_mtime).astimezone().isoformat()
+                    for column, value in enumerate((_date(date), _size(info.st_size), record.name)):
+                        self.backup_table.setItem(row, column, QTableWidgetItem(value))
+                self.backup_summary.setText(f"{len(records)} backup(s) enregistré(s) pour cette aventure."
+                                            if records else "Aucun backup enregistré pour cette aventure.")
+            except (OSError, ValueError) as exc:
+                self.backup_summary.setText("Inventaire des backups indisponible : " + str(exc))
         if save is not None and options.get("backup_directory"):
             try:
                 service = SaveManagerService(self._path(options["backup_directory"]))
@@ -153,9 +166,22 @@ class AdventureSavesPage(QWidget):
         paths, entry = context_for_run(self.manager, self.catalog, run)
         return MgbaSaveActions(paths, entry)
 
+    def _azahar_actions(self):
+        from app.services.azahar_save_actions import AzaharSaveActions
+        from app.services.external_game_context import context_for_azahar
+        run = self.manager.load(self.run_id)
+        paths, entry = context_for_azahar(self.manager, self.catalog, run)
+        return AzaharSaveActions(paths, entry)
+
+    def _save_actions(self):
+        run = self.manager.load(self.run_id)
+        if (run.launch_profile or {}).get("emulator_kind") == "azahar":
+            return self._azahar_actions()
+        return self._mgba_actions()
+
     def _mgba_backup(self):
         try:
-            self._mgba_actions().backup()
+            self._save_actions().backup()
             self.bind_run(self.run_id)
             self.mgba_action_status.setText("Backup créé.")
         except (OSError, ValueError) as exc:
@@ -173,9 +199,9 @@ class AdventureSavesPage(QWidget):
                                 QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
         try:
-            self._mgba_actions().restore(item.text(), confirmed=True)
+            safety = self._save_actions().restore(item.text(), confirmed=True)
             self.bind_run(self.run_id)
-            self.mgba_action_status.setText("Backup restauré ; copie de sécurité créée.")
+            self.mgba_action_status.setText("Backup restauré ; copie de sécurité créée." if safety else "Backup restauré.")
         except (OSError, ValueError) as exc:
             self.mgba_action_status.setText("Restauration impossible : " + str(exc))
 

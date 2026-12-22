@@ -86,6 +86,8 @@ Les nouveaux backups Azahar incluent aussi les fichiers du répertoire `extdata`
 
 La suite générale exécutée en parallèle des derniers changements a réussi : 2 863 tests et 7 ignorés, puis 54 et 2 tests de l'interface dans deux processus. Les modifications Azahar intervenues pendant cette suite ont été vérifiées séparément par les 29 tests ciblés ci-dessus. Après les essais sur copies, les services de bibliothèque ont revérifié les 9 maîtresses DS, 11 mGBA et 8 3DS : toutes correspondent à leurs entrées enregistrées.
 
+L'examen de Project64 3.0.1 révèle que l'option `Check Running`, activée par défaut, peut proposer d'arrêter des processus portant le même nom ([source Project64](https://github.com/project64/project64/blob/2df3434/Source/Common/Util.cpp)). Un essai local sans jeu avec `Check Running=0` a ouvert puis fermé l'interface, mais ne démontre pas à lui seul l'isolation en présence d'autres instances ou le lancement d'une aventure. L'intégration doit garantir ces points avant activation. La provenance du ZIP téléchargé et les conditions de redistribution de ses plugins demandent encore une vérification complémentaire.
+
 ## Checklist unique de finalisation V0.6
 
 - [ ] mGBA : valider en jeu les états et la RTC GBC/GBA, ainsi que les sauvegardes historiques de formats différents ; conserver le parcours historique tant que nécessaire et préparer la distribution des cœurs.

@@ -1,0 +1,120 @@
+"""Exercise the local development core only with a synthetic cartridge."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import threading
+
+import pytest
+
+from test_gb_identification import gb_fixture
+
+
+def test_worker_discards_late_response_after_timeout():
+    from app.services.libretro_worker import LibretroWorker
+
+    class Connection:
+        def __init__(self):
+            self.messages = [(1, True, b"old state"), (2, True, b"new state")]
+
+        def poll(self, timeout):
+            return bool(self.messages)
+
+        def recv(self):
+            return self.messages.pop(0)
+
+        def send(self, message):
+            assert message == (2, "save_state", None)
+
+    worker = LibretroWorker.__new__(LibretroWorker)
+    worker._connection = Connection()
+    worker._owner_thread = threading.get_ident()
+    worker._closed = False
+    worker._closing = False
+    worker._timeout = 1
+    worker._request_id = 1
+    assert worker.save_state() == b"new state"
+
+
+def test_native_mgba_core_renders_audio_and_serializes_in_isolated_process(tmp_path):
+    root = Path(__file__).resolve().parents[2]
+    dll = Path(os.environ.get("PCE_TEST_MGBA_LIBRETRO", root / "runtime/mgba-libretro-0.10.5-build/mgba_libretro.dll"))
+    if not dll.is_file():
+        pytest.skip("mGBA Libretro development binary is unavailable")
+    rom = tmp_path / "synthetic.gb"
+    cartridge = bytearray(gb_fixture(b"POKEMON RED"))
+    cartridge[0x147], cartridge[0x149] = 9, 2  # ROM + battery-backed RAM.
+    cartridge[0x14d] = (-sum(cartridge[0x134:0x14d]) - 25) & 255
+    rom.write_bytes(cartridge)
+    script = r'''
+import hashlib, json, sys, threading
+from app.services.libretro_core import LibretroCore
+frames, samples = [], []
+digest = lambda path: hashlib.sha256(open(path, "rb").read()).hexdigest()
+try:
+    LibretroCore(sys.argv[1], sys.argv[2], dll_sha256=digest(sys.argv[1]), rom_sha256="0" * 64,
+                 on_video=frames.append, on_audio=lambda pcm, rate: None)
+except ValueError: pass
+else: raise AssertionError("Altered adventure identity was accepted")
+with LibretroCore(sys.argv[1], sys.argv[2], on_video=frames.append,
+                  dll_sha256=digest(sys.argv[1]), rom_sha256=digest(sys.argv[2]),
+                  on_audio=lambda pcm, rate: samples.append(len(pcm))) as core:
+    original = core.read_battery_ram()
+    assert len(original) == 8192
+    saved = b"\x42" * len(original)
+    core.load_battery_ram(saved)
+    errors = []
+    def wrong_thread():
+        try: core.step(frozenset())
+        except ValueError as exc: errors.append(str(exc))
+    worker = threading.Thread(target=wrong_thread)
+    worker.start(); worker.join()
+    assert errors, "A second thread was allowed to run the core"
+    for _ in range(90): core.step(frozenset())
+    assert core.read_battery_ram() == saved
+    try: core.load_battery_ram(b"too short")
+    except ValueError: pass
+    else: raise AssertionError("Truncated save accepted")
+    state = core.save_state()
+    assert state and core.load_state(state)
+    assert core.capabilities.video and core.capabilities.states
+    assert frames and frames[-1].width == 160 and frames[-1].height == 144
+    assert sum(samples) > 0
+    print(json.dumps({"frames": len(frames), "audio_bytes": sum(samples), "state_size": len(state)}))
+with LibretroCore(sys.argv[1], sys.argv[2], dll_sha256=digest(sys.argv[1]), rom_sha256=digest(sys.argv[2]),
+                  on_video=lambda frame: None, on_audio=lambda pcm, rate: None) as core:
+    core.step(frozenset({"a", "up"}))
+'''
+    result = subprocess.run([sys.executable, "-c", script, str(dll), str(rom)], capture_output=True,
+                            text=True, timeout=30, cwd=root / "pokemon-challenge-engine")
+    assert result.returncode == 0, result.stdout + result.stderr
+    outcome = json.loads(result.stdout)
+    assert outcome["frames"] >= 90 and outcome["state_size"] > 0 and outcome["audio_bytes"] > 0
+
+
+def test_worker_exchanges_frames_audio_and_states_without_writing_rom(tmp_path):
+    import hashlib
+    from app.services.libretro_worker import LibretroWorker
+
+    root = Path(__file__).resolve().parents[2]
+    dll = Path(os.environ.get("PCE_TEST_MGBA_LIBRETRO", root / "runtime/mgba-libretro-0.10.5-build/mgba_libretro.dll"))
+    if not dll.is_file():
+        pytest.skip("mGBA Libretro development binary is unavailable")
+    data = gb_fixture(b"POKEMON RED")
+    rom = tmp_path / "synthetic.gb"
+    rom.write_bytes(data)
+    sha = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+    with LibretroWorker(dll, rom, dll_sha256=sha(dll), rom_sha256=sha(rom)) as worker:
+        assert 50 < worker.fps < 70 and worker.sample_rate > 0
+        frame = None
+        audio = 0
+        for _ in range(90):
+            image, pcm = worker.step(frozenset({"a"}))
+            frame = image or frame
+            audio += len(pcm)
+        state = worker.save_state()
+        assert worker.load_state(state)
+        assert frame and frame.width == 160 and audio > 0
+    assert rom.read_bytes() == data

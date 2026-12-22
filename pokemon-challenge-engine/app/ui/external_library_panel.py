@@ -55,6 +55,8 @@ class ExternalLibraryPanel(QFrame):
         if game is None:
             return
         patterns = " ".join("*" + suffix for suffix in sorted(FORMATS[game.platform]))
+        if game.platform == "Nintendo 3DS":
+            patterns += " *.7z"
         selected, _ = QFileDialog.getOpenFileName(self, "Choisir le fichier du jeu", "", "Jeux (" + patterns + ")")
         if selected:
             self.import_file(Path(selected), game_id)
@@ -63,7 +65,12 @@ class ExternalLibraryPanel(QFrame):
         if self.is_busy:
             return False
         self.status_label.setText("Copie et vérification en cours…")
-        return self.runner.start(lambda: self.library.import_file(path, game_id))
+        def perform_import():
+            if Path(path).suffix.casefold() == ".7z":
+                from app.services.azahar_archive_import import import_azahar_archive
+                return import_azahar_archive(path, self.library, game_id)
+            return self.library.import_file(path, game_id)
+        return self.runner.start(perform_import)
 
     def _success(self, result):
         entry, added = result

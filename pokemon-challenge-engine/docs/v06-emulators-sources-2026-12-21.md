@@ -23,3 +23,9 @@ L'inventaire statique des ZIP confirme notamment huit DLL dans Project64, dont l
 L'[avis de sécurité Azahar GHSA-h74v-5mw8-qg8r](https://github.com/azahar-emu/azahar/security/advisories/GHSA-h74v-5mw8-qg8r) affecte les versions jusqu'à 2126.1.2 et indique une correction en 2126.2. La version téléchargée est ultérieure ; aucune analyse de sécurité exhaustive n'a été effectuée.
 
 melonDS reste celui de PCE V0.5. Le 21 décembre, une lecture Windows indiquait Smart App Control à `0` ; aucun réglage n'a été changé. Les binaires non signés ne sont pas validés sous Smart App Control actif.
+
+## Reprise du 22 décembre : bibliothèque 3DS et cœur mGBA
+
+Huit archives personnelles 3DS ont été importées dans la bibliothèque persistante et leurs copies maîtresses relues et vérifiées. Les archives ont été lues sans exécuter leur contenu ; le contrôle CRC 7z, l'empreinte et la cohérence de l'en-tête ne constituent pas une authentification des jeux. Le rapport détaillé reste local dans `runtime/azahar-import-audit-local.jsonl`, hors du dépôt et des distributions. La compatibilité et le démarrage de ces jeux dans Azahar restent à vérifier. Les archives Eden contenant des exécutables n'ont pas été importées.
+
+Un cœur Libretro mGBA 0.10.5 construit localement à partir des sources officielles a produit images, audio et états lors d'essais techniques isolés. Le binaire de développement reste hors distribution : provenance, notices et dépendances doivent être examinées avant inclusion. L'interface commune et le processus isolé ne sont pas encore raccordés aux parties dans PCE. En particulier, la compatibilité des sauvegardes existantes et de l'horloge des cartouches GB/GBC doit être validée avant migration. Les aventures existantes continuent d'utiliser le lancement mGBA antérieur.
